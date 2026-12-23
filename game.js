@@ -236,13 +236,16 @@ function createInitialState(levelIndex = 0) {
     // Exit resonance seal
     exit: def.exit ? { ...def.exit } : null,
 
-    // Eruption pressure gauge (drives geyser tempo & tension)
+    // Eruption pressure gauge (timed cycle on Level 2+, calm on Level 1)
     pressure: {
       current: 0,
       max: def.pressure.max,
       baseRate: def.pressure.baseRate,
       surgeBoost: def.pressure.surgeBoost,
-      tier: "calm", // "calm" | "rising" | "critical"
+      cycleTimer: 0,
+      cycleEnabled: def.pressure.baseRate > 0,
+      tier: "recovery", // "recovery" | "rising" | "warning" | "eruption"
+      phaseRemaining: 0,
     },
 
     // Carillon strike tracking
@@ -682,66 +685,127 @@ function update(dt) {
     }
   }
 
-  // TODO: Update geysers, pressure tier, Listener AI, and room/gate collisions.
+  // Timed eruption pressure cycle (enabled on Level 2+).
+  const pr = state.pressure;
+  if (pr.cycleEnabled) {
+    const RECOVERY_END = 3.0;
+    const RISING_END = 8.5;
+    const WARNING_END = 11.0;
+    const ERUPTION_END = 13.5;
+
+    pr.cycleTimer = (pr.cycleTimer + dt) % ERUPTION_END;
+
+    if (pr.cycleTimer < RECOVERY_END) {
+      pr.tier = "recovery";
+      pr.phaseRemaining = RECOVERY_END - pr.cycleTimer;
+      pr.current = (1 - pr.cycleTimer / RECOVERY_END) * 20;
+    } else if (pr.cycleTimer < RISING_END) {
+      pr.tier = "rising";
+      pr.phaseRemaining = RISING_END - pr.cycleTimer;
+      pr.current = 20 + ((pr.cycleTimer - RECOVERY_END) / (RISING_END - RECOVERY_END)) * 55;
+    } else if (pr.cycleTimer < WARNING_END) {
+      pr.tier = "warning";
+      pr.phaseRemaining = WARNING_END - pr.cycleTimer;
+      pr.current = 75 + ((pr.cycleTimer - RISING_END) / (WARNING_END - RISING_END)) * 25;
+    } else {
+      pr.tier = "eruption";
+      pr.phaseRemaining = ERUPTION_END - pr.cycleTimer;
+      pr.current = pr.max;
+    }
+  } else {
+    pr.tier = "recovery";
+    pr.current = 0;
+    pr.phaseRemaining = 0;
+  }
+
+  // TODO: Update Listener AI and scald check during eruption phase.
 }
 
 // --- Game Draw ---
 const HUD_HEIGHT = 56;
 
 function drawGeyser(g) {
-  const pulse = 0.5 + 0.5 * Math.sin(state.elapsed * 3 + g.offset);
+  const tier = state.pressure.cycleEnabled ? state.pressure.tier : "recovery";
+  const isRising = tier === "rising";
+  const isWarning = tier === "warning";
+  const isErupting = tier === "eruption";
+  const pulse = 0.5 + 0.5 * Math.sin(state.elapsed * (isWarning ? 14 : isErupting ? 22 : 3) + g.offset);
 
-  // Outer steam cover ring (safe zone silhouette)
-  ctx.fillStyle = "rgba(130, 168, 186, 0.08)";
+  // Outer steam cover ring (safe zone silhouette; denser during warning/eruption)
+  ctx.fillStyle = isErupting
+    ? "rgba(195, 224, 238, 0.24)"
+    : isWarning
+      ? "rgba(235, 168, 120, 0.14)"
+      : "rgba(130, 168, 186, 0.08)";
   ctx.beginPath();
   ctx.arc(g.x, g.y, g.steamRadius, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.save();
-  ctx.setLineDash([4, 6]);
-  ctx.strokeStyle = "rgba(148, 184, 202, 0.28)";
-  ctx.lineWidth = 1.5;
+  ctx.setLineDash(isErupting ? [] : [4, 6]);
+  ctx.strokeStyle = isErupting
+    ? "rgba(220, 240, 250, 0.65)"
+    : isWarning
+      ? `rgba(255, 148, 96, ${0.35 + pulse * 0.45})`
+      : isRising
+        ? "rgba(235, 188, 112, 0.36)"
+        : "rgba(148, 184, 202, 0.28)";
+  ctx.lineWidth = isWarning || isErupting ? 2.5 : 1.5;
   ctx.beginPath();
   ctx.arc(g.x, g.y, g.steamRadius, 0, Math.PI * 2);
   ctx.stroke();
   ctx.restore();
 
   // Inner vent pit
-  ctx.fillStyle = "#12151a";
+  ctx.fillStyle = isErupting ? "#fff0cc" : "#12151a";
   ctx.beginPath();
   ctx.arc(g.x, g.y, g.coreRadius, 0, Math.PI * 2);
   ctx.fill();
 
-  // Subtle geothermal ember glow inside the grate
-  const heat = ctx.createRadialGradient(g.x, g.y, 2, g.x, g.y, g.coreRadius);
-  heat.addColorStop(0, `rgba(255, 168, 76, ${0.28 + pulse * 0.2})`);
-  heat.addColorStop(1, "rgba(255, 120, 48, 0)");
+  // Geothermal ember / eruption blast glow
+  const heat = ctx.createRadialGradient(g.x, g.y, 2, g.x, g.y, isErupting ? g.coreRadius + 18 : g.coreRadius);
+  if (isErupting) {
+    heat.addColorStop(0, "rgba(255, 255, 240, 0.95)");
+    heat.addColorStop(0.55, "rgba(255, 168, 72, 0.72)");
+    heat.addColorStop(1, "rgba(255, 96, 40, 0)");
+  } else if (isWarning) {
+    heat.addColorStop(0, `rgba(255, 130, 62, ${0.55 + pulse * 0.35})`);
+    heat.addColorStop(1, "rgba(255, 80, 32, 0)");
+  } else if (isRising) {
+    heat.addColorStop(0, `rgba(255, 184, 88, ${0.38 + pulse * 0.18})`);
+    heat.addColorStop(1, "rgba(255, 140, 56, 0)");
+  } else {
+    heat.addColorStop(0, `rgba(140, 190, 212, ${0.18 + pulse * 0.12})`);
+    heat.addColorStop(1, "rgba(100, 150, 180, 0)");
+  }
   ctx.fillStyle = heat;
   ctx.beginPath();
-  ctx.arc(g.x, g.y, g.coreRadius, 0, Math.PI * 2);
+  ctx.arc(g.x, g.y, isErupting ? g.coreRadius + 18 : g.coreRadius, 0, Math.PI * 2);
   ctx.fill();
 
   // Iron grate rim + crossbars
-  ctx.strokeStyle = "#5c5347";
-  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = isErupting ? "#fff2c2" : isWarning ? "#ff8f5c" : isRising ? "#b88a50" : "#5c5347";
+  ctx.lineWidth = isWarning || isErupting ? 3 : 2.5;
   ctx.beginPath();
   ctx.arc(g.x, g.y, g.coreRadius, 0, Math.PI * 2);
   ctx.stroke();
 
-  ctx.strokeStyle = "#3c3630";
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(g.x - g.coreRadius + 4, g.y);
-  ctx.lineTo(g.x + g.coreRadius - 4, g.y);
-  ctx.moveTo(g.x, g.y - g.coreRadius + 4);
-  ctx.lineTo(g.x, g.y + g.coreRadius - 4);
-  ctx.stroke();
+  if (!isErupting) {
+    ctx.strokeStyle = "#3c3630";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(g.x - g.coreRadius + 4, g.y);
+    ctx.lineTo(g.x + g.coreRadius - 4, g.y);
+    ctx.moveTo(g.x, g.y - g.coreRadius + 4);
+    ctx.lineTo(g.x, g.y + g.coreRadius - 4);
+    ctx.stroke();
+  }
 
   // Small marker label
-  ctx.fillStyle = "rgba(182, 206, 218, 0.72)";
+  ctx.fillStyle = isErupting ? "#ffe6a6" : isWarning ? "#ffab80" : "rgba(182, 206, 218, 0.72)";
   ctx.font = "11px ui-monospace, SFMono-Regular, monospace";
   ctx.textAlign = "center";
-  ctx.fillText(g.id, g.x, g.y + g.coreRadius + 14);
+  ctx.fillText(isErupting ? `${g.id} BLAST` : g.id, g.x, g.y + g.coreRadius + 14);
   ctx.textAlign = "left";
 }
 
@@ -1323,6 +1387,37 @@ function draw() {
     ctx.fillStyle = "rgba(182, 168, 142, 0.55)";
     ctx.font = "11px ui-monospace, SFMono-Regular, monospace";
     ctx.fillText("WASD Move  ·  F Toggle Friction  ·  Click or 1-4 / E Strike  ·  R Restart", 24, 41);
+  }
+
+  // Right-side timed pressure gauge (Level 2+)
+  if (state.pressure.cycleEnabled) {
+    const barW = 150;
+    const barH = 10;
+    const barX = WORLD_WIDTH - barW - 24;
+    const barY = 14;
+    const ratio = Math.max(0, Math.min(1, state.pressure.current / state.pressure.max));
+    const color =
+      state.pressure.tier === "eruption" ? "#fff0b3" :
+      state.pressure.tier === "warning" ? "#ff8454" :
+      state.pressure.tier === "rising" ? "#e8b45a" : "#6ca4bc";
+
+    ctx.fillStyle = "#262b33";
+    ctx.fillRect(barX, barY, barW, barH);
+    ctx.fillStyle = color;
+    ctx.fillRect(barX, barY, barW * ratio, barH);
+    ctx.strokeStyle = "#5c5242";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(barX, barY, barW, barH);
+
+    ctx.fillStyle = color;
+    ctx.font = "bold 11px ui-monospace, SFMono-Regular, monospace";
+    ctx.textAlign = "right";
+    ctx.fillText(
+      `${state.pressure.tier.toUpperCase()}  ${state.pressure.phaseRemaining.toFixed(1)}s`,
+      WORLD_WIDTH - 24,
+      39
+    );
+    ctx.textAlign = "left";
   }
 
   // Win state overlay
