@@ -634,61 +634,122 @@ function drawBell(bell) {
   const swingOffset = Math.sin(state.elapsed * 22) * bell.swing * 5;
   const pulse = 0.5 + 0.5 * Math.sin(state.elapsed * 5);
 
-  // Pulsing marker ring on the next required bell
+  // Tuned pipe height scale by note pitch
+  const pipeScale =
+    bell.note === "low" ? 1.0 :
+    bell.note === "mid" ? 0.82 :
+    bell.note === "high" ? 0.66 : 0.54;
+
+  // --- Interaction Range / Next-Target Halo ---
   if (isNext && !bell.rung) {
-    ctx.strokeStyle = `rgba(245, 208, 126, ${0.25 + pulse * 0.45})`;
+    ctx.strokeStyle = `rgba(245, 208, 126, ${0.28 + pulse * 0.45})`;
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.arc(bell.x, bell.y, bell.radius + 8 + pulse * 8, 0, Math.PI * 2);
+    ctx.arc(bell.x, bell.y, bell.radius + 14 + pulse * 8, 0, Math.PI * 2);
     ctx.stroke();
   }
 
-  // Highlight ring when player is within interaction range
   if (inRange) {
+    ctx.fillStyle = hovered
+      ? "rgba(255, 224, 148, 0.14)"
+      : "rgba(235, 198, 128, 0.08)";
+    ctx.beginPath();
+    ctx.arc(bell.x, bell.y, bell.radius + 16, 0, Math.PI * 2);
+    ctx.fill();
+
     ctx.strokeStyle = hovered
       ? "rgba(255, 224, 148, 0.95)"
-      : "rgba(235, 198, 128, 0.55)";
+      : "rgba(235, 198, 128, 0.65)";
     ctx.lineWidth = hovered ? 3 : 2;
     ctx.beginPath();
-    ctx.arc(bell.x, bell.y, bell.radius + 10, 0, Math.PI * 2);
+    ctx.arc(bell.x, bell.y, bell.radius + 16, 0, Math.PI * 2);
     ctx.stroke();
   }
 
-  // Brass pipe frame behind the bell
+  // --- Steam Vents flanking the rig base ---
+  const ventY = bell.y + 4;
+  for (const dir of [-1, 1]) {
+    const vx = bell.x + dir * (bell.radius + 8);
+    // Brass vent nozzle
+    ctx.fillStyle = "#3c352d";
+    ctx.fillRect(vx - 4, ventY - 4, 8, 8);
+    ctx.strokeStyle = bell.rung ? "#e8c47a" : "#786954";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(vx - 4, ventY - 4, 8, 8);
+
+    // Animated rising steam wisps
+    const wispBoost = bell.swing > 0 ? 1.8 : 1.0;
+    const drift = ((state.elapsed * 26 + (dir === 1 ? 0.5 : 0)) % 18);
+    const alpha = (1 - drift / 18) * (bell.rung ? 0.55 : 0.32) * wispBoost;
+    ctx.fillStyle = `rgba(182, 212, 228, ${Math.min(0.8, alpha)})`;
+    ctx.beginPath();
+    ctx.arc(vx + Math.sin(state.elapsed * 4 + dir) * 2, ventY - 6 - drift, 3 + drift * 0.12, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // --- Rig Mounting Bar ---
   ctx.fillStyle = "#4b4135";
-  ctx.fillRect(bell.x - 14, bell.y - bell.radius - 10, 28, 8);
+  ctx.fillRect(bell.x - 22, bell.y - bell.radius - 12, 44, 7);
+  ctx.strokeStyle = "#8a7554";
+  ctx.lineWidth = 1;
+  ctx.strokeRect(bell.x - 22, bell.y - bell.radius - 12, 44, 7);
 
-  // Bell dome
-  ctx.fillStyle = bell.rung ? "#e8c47a" : isNext ? "#c7a056" : "#6c6252";
+  // --- 3 Tuned Carillon Bells / Pipes ---
+  const bellColor = bell.rung ? "#e8c47a" : isNext ? "#c9a257" : "#6c6252";
+  const offsets = [-12, 0, 12];
+  const heights = [18 * pipeScale, 24 * pipeScale, 15 * pipeScale];
+
+  for (let i = 0; i < offsets.length; i += 1) {
+    const bx = bell.x + offsets[i] + swingOffset * (i === 1 ? 1 : 0.7);
+    const bh = heights[i];
+    const by = bell.y - bell.radius - 5;
+
+    ctx.fillStyle = bellColor;
+    ctx.fillRect(bx - 4, by, 8, bh);
+    ctx.strokeStyle = "#181a1f";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(bx - 4, by, 8, bh);
+  }
+
+  // --- Main Bell Core / Resonance Drum ---
+  ctx.fillStyle = bellColor;
   ctx.beginPath();
-  ctx.arc(bell.x + swingOffset, bell.y, bell.radius, 0, Math.PI * 2);
+  ctx.arc(bell.x + swingOffset * 0.6, bell.y + 2, bell.radius * 0.72, 0, Math.PI * 2);
   ctx.fill();
-
   ctx.strokeStyle = "#181a1f";
   ctx.lineWidth = 2;
   ctx.stroke();
 
-  // Dangling pull-cord marker
-  ctx.strokeStyle = "#e8d2a2";
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.moveTo(bell.x + swingOffset, bell.y + bell.radius - 2);
-  ctx.lineTo(bell.x + swingOffset * 1.4, bell.y + bell.radius + 10);
-  ctx.stroke();
-
-  // Bell label
+  // Bell ID label
   ctx.fillStyle = "#0c0d10";
-  ctx.font = "bold 12px ui-monospace, SFMono-Regular, monospace";
+  ctx.font = "bold 11px ui-monospace, SFMono-Regular, monospace";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText(bell.id, bell.x + swingOffset, bell.y);
+  ctx.fillText(bell.id, bell.x + swingOffset * 0.6, bell.y + 2);
 
-  // Compact prompt when hovered and in range
-  if (hovered && inRange) {
-    ctx.fillStyle = "#f2dfb3";
-    ctx.font = "12px ui-monospace, SFMono-Regular, monospace";
-    ctx.fillText("Click / E", bell.x, bell.y - bell.radius - 20);
+  // --- Strike Control (pull-rope & striker ring) ---
+  const ropeTopY = bell.y + bell.radius * 0.72;
+  const ropeBottomY = bell.y + bell.radius + 11;
+  ctx.strokeStyle = inRange ? "#f5deb0" : "#b8a37e";
+  ctx.lineWidth = inRange ? 2 : 1.5;
+  ctx.beginPath();
+  ctx.moveTo(bell.x + swingOffset * 0.6, ropeTopY);
+  ctx.lineTo(bell.x + swingOffset * 1.2, ropeBottomY);
+  ctx.stroke();
+
+  // Striker handle ring
+  ctx.fillStyle = inRange ? "#ffd98a" : "#786954";
+  ctx.beginPath();
+  ctx.arc(bell.x + swingOffset * 1.2, ropeBottomY + 2, inRange ? 4.5 : 3.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Compact interact prompt when close enough
+  if (inRange) {
+    ctx.fillStyle = hovered ? "#ffe6ad" : "#f2dfb3";
+    ctx.font = "bold 11px ui-monospace, SFMono-Regular, monospace";
+    ctx.fillText(hovered ? "Click / E — Strike" : "In Range (E)", bell.x, bell.y - bell.radius - 24);
   }
+
   ctx.textAlign = "left";
   ctx.textBaseline = "alphabetic";
 }
