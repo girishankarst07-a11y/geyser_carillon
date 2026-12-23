@@ -81,8 +81,12 @@ window.addEventListener("keydown", (event) => {
     resetLevel(state.levelIndex);
   } else if (key === "f" && state.phase === "playing") {
     toggleCurrentRoomFriction();
-  } else if (key === "enter" && state.levelCleared && state.levelIndex < LEVELS.length - 1) {
-    resetLevel(state.levelIndex + 1);
+  } else if (key === "enter" && state.levelCleared) {
+    if (state.levelIndex < LEVELS.length - 1) {
+      resetLevel(state.levelIndex + 1);
+    } else if (state.phase === "won") {
+      resetLevel(0);
+    }
   } else if ((key === "e" || key === " ") && state.phase === "playing") {
     tryKeyboardInteractBell();
   } else if (["1", "2", "3", "4"].includes(key) && state.phase === "playing") {
@@ -126,6 +130,7 @@ const LEVELS = [
     gates: [
       { id: "GATE_A", x: 620, y: 316, w: 32, h: 88, open: false, requiredBellIds: ["R1"], chordSequence: ["R1"] },
     ],
+    exit: { x: 1080, y: 360, radius: 34 },
     pressure: {
       baseRate: 0.0,
       surgeBoost: 0,
@@ -160,6 +165,7 @@ const LEVELS = [
       { id: "GATE_B", x: 368, y: 410, w: 32, h: 88, open: false, requiredBellIds: ["R1"], chordSequence: ["R1"] },
       { id: "GATE_C", x: 900, y: 316, w: 32, h: 88, open: false, requiredBellIds: ["R3", "R4"], chordSequence: ["R1", "R3", "R4"] },
     ],
+    exit: { x: 1080, y: 520, radius: 34 },
     pressure: {
       baseRate: 3.4,
       surgeBoost: 15,
@@ -224,6 +230,9 @@ function createInitialState(levelIndex = 0) {
       index: 0,
       complete: false,
     },
+
+    // Exit resonance seal
+    exit: def.exit ? { ...def.exit } : null,
 
     // Eruption pressure gauge (drives geyser tempo & tension)
     pressure: {
@@ -444,15 +453,10 @@ function getGateSequenceProgress(history, sequence) {
     }
   }
 
-  // Connect gate completion to level progress.
-  if (state.gates.length > 0 && state.gates.every((g) => g.open)) {
+  // Connect gate completion to unlocking the exit resonance seal.
+  if (state.gates.length > 0 && state.gates.every((g) => g.open) && !state.levelCleared) {
     state.levelCleared = true;
-    if (state.levelIndex >= LEVELS.length - 1) {
-      state.phase = "won";
-      setFeedback("All acoustic gates unlocked — Basin cleared!", "ok", 4.0);
-    } else {
-      setFeedback("All gates unlocked! Press Enter for next level.", "ok", 4.0);
-    }
+    setFeedback("Acoustic gate open! Reach the golden exit seal.", "ok", 3.5);
   }
 
   // Add slight eruption pressure surge.
@@ -608,6 +612,22 @@ function update(dt) {
         state.nearbyGateId = gate.id;
         closestGateDist = dist;
       }
+    }
+  }
+
+  // Check if player reached the unlocked exit seal.
+  if (state.levelCleared && state.exit) {
+    const distToExit = Math.hypot(p.x - state.exit.x, p.y - state.exit.y);
+    if (distToExit <= p.radius + state.exit.radius) {
+      state.phase = "won";
+      state.ripples.push({
+        x: state.exit.x,
+        y: state.exit.y,
+        radius: state.exit.radius,
+        maxRadius: 360,
+        color: "245, 214, 128",
+        alpha: 0.95,
+      });
     }
   }
 
@@ -1097,6 +1117,105 @@ function drawLevel1Instruction() {
   ctx.textBaseline = "alphabetic";
 }
 
+function drawExit() {
+  const exit = state.exit;
+  if (!exit) return;
+
+  const unlocked = state.levelCleared;
+  const pulse = 0.5 + 0.5 * Math.sin(state.elapsed * 4.5);
+
+  // Soft outer glow when unlocked
+  if (unlocked) {
+    const glow = ctx.createRadialGradient(exit.x, exit.y, 6, exit.x, exit.y, exit.radius + 32);
+    glow.addColorStop(0, `rgba(245, 214, 128, ${0.32 + pulse * 0.2})`);
+    glow.addColorStop(1, "rgba(245, 214, 128, 0)");
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(exit.x, exit.y, exit.radius + 32, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Floor seal medallion
+  ctx.fillStyle = unlocked ? "rgba(232, 196, 122, 0.24)" : "rgba(70, 62, 50, 0.25)";
+  ctx.beginPath();
+  ctx.arc(exit.x, exit.y, exit.radius, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = unlocked ? "#ffd97d" : "#6c6252";
+  ctx.lineWidth = unlocked ? 3 : 2;
+  ctx.beginPath();
+  ctx.arc(exit.x, exit.y, exit.radius, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Inner concentric ring
+  ctx.strokeStyle = unlocked ? "rgba(255, 232, 170, 0.7)" : "rgba(120, 108, 92, 0.45)";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(exit.x, exit.y, exit.radius * 0.62, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Label
+  ctx.fillStyle = unlocked ? "#ffe8a6" : "rgba(182, 168, 142, 0.55)";
+  ctx.font = "bold 11px ui-monospace, SFMono-Regular, monospace";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(unlocked ? "EXIT" : "SEALED", exit.x, exit.y);
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+}
+
+function drawWinOverlay() {
+  if (state.phase !== "won") return;
+
+  const hasNext = state.levelIndex < LEVELS.length - 1;
+
+  // Dim backdrop
+  ctx.fillStyle = "rgba(10, 12, 15, 0.72)";
+  ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  // Card
+  const cardW = 460;
+  const cardH = 210;
+  const cardX = (WORLD_WIDTH - cardW) / 2;
+  const cardY = (WORLD_HEIGHT - cardH) / 2;
+
+  ctx.fillStyle = "#181c22";
+  ctx.fillRect(cardX, cardY, cardW, cardH);
+  ctx.strokeStyle = "#e8c47a";
+  ctx.lineWidth = 2.5;
+  ctx.strokeRect(cardX, cardY, cardW, cardH);
+
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#ffd97d";
+  ctx.font = "bold 26px ui-monospace, SFMono-Regular, monospace";
+  ctx.fillText(
+    hasNext ? `LEVEL ${state.levelId} CLEARED` : "BASIN CLEARED",
+    WORLD_WIDTH / 2,
+    cardY + 58
+  );
+
+  ctx.fillStyle = "rgba(216, 200, 168, 0.85)";
+  ctx.font = "14px ui-monospace, SFMono-Regular, monospace";
+  ctx.fillText(
+    `Time: ${state.elapsed.toFixed(1)}s  ·  Strikes: ${state.strikeHistory.length}`,
+    WORLD_WIDTH / 2,
+    cardY + 96
+  );
+
+  ctx.fillStyle = "#f2dfb3";
+  ctx.font = "bold 14px ui-monospace, SFMono-Regular, monospace";
+  ctx.fillText(
+    hasNext ? "ENTER  —  Continue to Level 2" : "ENTER  —  Play Again",
+    WORLD_WIDTH / 2,
+    cardY + 142
+  );
+
+  ctx.fillStyle = "rgba(182, 168, 142, 0.8)";
+  ctx.font = "13px ui-monospace, SFMono-Regular, monospace";
+  ctx.fillText("R  —  Instant Restart", WORLD_WIDTH / 2, cardY + 172);
+  ctx.textAlign = "left";
+}
+
 function draw() {
   // Void / outer basalt backdrop
   ctx.fillStyle = "#0c0d10";
@@ -1123,6 +1242,9 @@ function draw() {
   for (const gate of state.gates) {
     drawGate(gate);
   }
+
+  // Exit resonance seal
+  drawExit();
 
   // Expanding sound ripples
   for (const r of state.ripples) {
@@ -1198,6 +1320,9 @@ function draw() {
     ctx.font = "11px ui-monospace, SFMono-Regular, monospace";
     ctx.fillText("WASD Move  ·  F Toggle Friction  ·  Click or 1-4 / E Strike  ·  R Restart", 24, 41);
   }
+
+  // Win state overlay
+  drawWinOverlay();
 }
 
 // --- Main Animation Loop ---
