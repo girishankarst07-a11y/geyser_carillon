@@ -79,6 +79,8 @@ window.addEventListener("keydown", (event) => {
 
   if (key === "r") {
     resetLevel(state.levelIndex);
+  } else if (key === "f" && state.phase === "playing") {
+    toggleCurrentRoomFriction();
   } else if (key === "enter" && state.levelCleared && state.levelIndex < LEVELS.length - 1) {
     resetLevel(state.levelIndex + 1);
   } else if ((key === "e" || key === " ") && state.phase === "playing") {
@@ -263,6 +265,33 @@ function getCurrentDrag() {
   return state.friction.mode === "zero"
     ? state.friction.zeroDrag
     : state.friction.highDrag;
+}
+
+function toggleCurrentRoomFriction() {
+  const activeRoom = state.rooms.find((r) => pointInRect(state.player.x, state.player.y, r));
+  if (!activeRoom) {
+    return;
+  }
+
+  activeRoom.friction = activeRoom.friction === "zero" ? "high" : "zero";
+  state.friction.mode = activeRoom.friction;
+
+  const isZero = activeRoom.friction === "zero";
+  setFeedback(
+    `${activeRoom.label} → ${isZero ? "ZERO FRICTION (glide)" : "HIGH FRICTION (grip)"}`,
+    isZero ? "ok" : "warn",
+    1.8
+  );
+
+  // Brief pulse ripple around player to confirm immediate surface switch.
+  state.ripples.push({
+    x: state.player.x,
+    y: state.player.y,
+    radius: state.player.radius,
+    maxRadius: 120,
+    color: isZero ? "140, 218, 245" : "232, 196, 122",
+    alpha: 0.75,
+  });
 }
 
 // --- Carillon & Gate Interaction Helpers ---
@@ -1088,11 +1117,12 @@ function draw() {
   const chordPips = state.chord.sequence
     .map((_, i) => (i < state.chord.index ? "●" : "○"))
     .join(" ");
+  const frictionLabel = state.friction.mode === "zero" ? "ZERO" : "HIGH";
 
   ctx.fillStyle = "rgba(216, 200, 168, 0.88)";
   ctx.font = "13px ui-monospace, SFMono-Regular, monospace";
   ctx.fillText(
-    `LVL ${state.levelId}  |  GATES ${openGates}/${state.gates.length}  |  CHORD ${chordPips}  |  NOTE: ${noteText}  |  RECENT: ${historyText}`,
+    `LVL ${state.levelId}  |  GATES ${openGates}/${state.gates.length}  |  CHORD ${chordPips}  |  FRICTION: ${frictionLabel}  |  NOTE: ${noteText}  |  RECENT: ${historyText}`,
     24,
     24
   );
@@ -1105,7 +1135,7 @@ function draw() {
   } else {
     ctx.fillStyle = "rgba(182, 168, 142, 0.55)";
     ctx.font = "11px ui-monospace, SFMono-Regular, monospace";
-    ctx.fillText("WASD Move  ·  Click or 1-4 Select/Strike  ·  E/Space Strike  ·  R Restart", 24, 41);
+    ctx.fillText("WASD Move  ·  F Toggle Friction  ·  Click or 1-4 / E Strike  ·  R Restart", 24, 41);
   }
 }
 
