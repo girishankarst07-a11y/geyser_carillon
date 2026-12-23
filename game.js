@@ -108,9 +108,9 @@ const LEVELS = [
     name: "West Alcove",
     spawn: { x: 140, y: 620 },
     rooms: [
-      { id: "west", x: 48, y: 48, w: 320, h: 624, label: "West Alcove" },
-      { id: "center", x: 400, y: 48, w: 500, h: 624, label: "Central Basin" },
-      { id: "east", x: 932, y: 48, w: 300, h: 624, label: "East Vault" },
+      { id: "west", x: 48, y: 48, w: 320, h: 624, label: "West Alcove", friction: "high" },
+      { id: "center", x: 400, y: 48, w: 500, h: 624, label: "Central Basin", friction: "zero" },
+      { id: "east", x: 932, y: 48, w: 300, h: 624, label: "East Vault", friction: "high" },
     ],
     geysers: [
       { id: "G1", x: 220, y: 410, coreRadius: 28, steamRadius: 92, cycle: 4.5, offset: 0.0, state: "idle", timer: 0 },
@@ -139,9 +139,9 @@ const LEVELS = [
     name: "Flooded Choir",
     spawn: { x: 140, y: 620 },
     rooms: [
-      { id: "west", x: 48, y: 48, w: 320, h: 624, label: "West Alcove" },
-      { id: "center", x: 400, y: 48, w: 500, h: 624, label: "Central Basin" },
-      { id: "east", x: 932, y: 48, w: 300, h: 624, label: "East Vault" },
+      { id: "west", x: 48, y: 48, w: 320, h: 624, label: "West Alcove", friction: "high" },
+      { id: "center", x: 400, y: 48, w: 500, h: 624, label: "Central Basin", friction: "zero" },
+      { id: "east", x: 932, y: 48, w: 300, h: 624, label: "East Vault", friction: "high" },
     ],
     geysers: [
       { id: "G1", x: 220, y: 410, coreRadius: 30, steamRadius: 96, cycle: 3.8, offset: 0.0, state: "idle", timer: 0 },
@@ -200,12 +200,11 @@ function createInitialState(levelIndex = 0) {
       facing: { x: 0, y: -1 },
     },
 
-    // Surface friction states (dry stone, wet condensation, slick steam mist)
+    // Surface friction states (per-room: high-friction grip or zero-friction glide)
     friction: {
-      mode: "dry", // "dry" | "wet" | "steam"
-      dryDrag: 10.0,
-      wetDrag: 4.5,
-      steamDrag: 2.8,
+      mode: "high", // "high" | "zero"
+      highDrag: 10.5,
+      zeroDrag: 0.0,
     },
 
     // Deep-cloned level layout & interactive entities
@@ -257,12 +256,11 @@ function resetLevel(levelIndex = state.levelIndex) {
   state = createInitialState(levelIndex);
 }
 
-// Helper to get active drag factor from current friction mode.
+// Helper to get active drag factor from current room friction mode.
 function getCurrentDrag() {
-  const { mode, dryDrag, wetDrag, steamDrag } = state.friction;
-  if (mode === "steam") return steamDrag;
-  if (mode === "wet") return wetDrag;
-  return dryDrag;
+  return state.friction.mode === "zero"
+    ? state.friction.zeroDrag
+    : state.friction.highDrag;
 }
 
 // --- Carillon & Gate Interaction Helpers ---
@@ -493,6 +491,11 @@ function update(dt) {
   if (keys.has("d") || keys.has("arrowright")) ix += 1;
 
   const p = state.player;
+  const activeRoom = state.rooms.find((r) => pointInRect(p.x, p.y, r));
+  if (activeRoom && activeRoom.friction) {
+    state.friction.mode = activeRoom.friction;
+  }
+
   if (ix !== 0 || iy !== 0) {
     const length = Math.hypot(ix, iy);
     const nx = ix / length;
@@ -681,12 +684,14 @@ function drawGeyser(g) {
 }
 
 function drawRoomFloor(room) {
-  // Base walkable stone
-  ctx.fillStyle = "#262c35";
+  const isZero = room.friction === "zero";
+
+  // Base walkable stone (warm rough stone for high friction, cool glassy slate for zero)
+  ctx.fillStyle = isZero ? "#1b2c36" : "#2b2926";
   ctx.fillRect(room.x, room.y, room.w, room.h);
 
-  // Subtle carved tile grid for spatial readability
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.035)";
+  // Subtle tile / surface pattern cues
+  ctx.strokeStyle = isZero ? "rgba(130, 210, 238, 0.08)" : "rgba(255, 224, 180, 0.045)";
   ctx.lineWidth = 1;
   const tile = 48;
   ctx.beginPath();
@@ -700,15 +705,36 @@ function drawRoomFloor(room) {
   }
   ctx.stroke();
 
-  // Crisp stone boundary bevel
-  ctx.strokeStyle = "#5c5242";
+  // Diagonal ice/condensate sheen bands on zero-friction rooms
+  if (isZero) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(room.x, room.y, room.w, room.h);
+    ctx.clip();
+    ctx.strokeStyle = "rgba(162, 224, 245, 0.10)";
+    ctx.lineWidth = 14;
+    ctx.beginPath();
+    for (let sx = room.x - room.h; sx < room.x + room.w + room.h; sx += 96) {
+      ctx.moveTo(sx, room.y);
+      ctx.lineTo(sx + room.h * 0.55, room.y + room.h);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Crisp stone boundary bevel (cool cyan vs warm bronze)
+  ctx.strokeStyle = isZero ? "#5a9eb8" : "#6b5a44";
   ctx.lineWidth = 2.5;
   ctx.strokeRect(room.x, room.y, room.w, room.h);
 
-  // Subtle inner room nameplate
-  ctx.fillStyle = "rgba(216, 200, 168, 0.25)";
-  ctx.font = "11px ui-monospace, SFMono-Regular, monospace";
-  ctx.fillText(room.label.toUpperCase(), room.x + 12, room.y + 20);
+  // Room nameplate + friction badge
+  ctx.fillStyle = isZero ? "rgba(162, 224, 245, 0.55)" : "rgba(216, 194, 152, 0.42)";
+  ctx.font = "bold 11px ui-monospace, SFMono-Regular, monospace";
+  ctx.fillText(
+    `${room.label.toUpperCase()}  [${isZero ? "ZERO FRICTION" : "HIGH FRICTION"}]`,
+    room.x + 12,
+    room.y + 20
+  );
 }
 
 function drawChimePipes() {
