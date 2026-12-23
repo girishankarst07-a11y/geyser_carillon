@@ -203,8 +203,10 @@ function createInitialState(levelIndex = 0) {
     // Surface friction states (per-room: high-friction grip or zero-friction glide)
     friction: {
       mode: "high", // "high" | "zero"
-      highDrag: 10.5,
-      zeroDrag: 0.0,
+      highDrag: 14.0,
+      zeroDrag: 0.9,
+      highAccel: 2200,
+      zeroAccel: 760,
     },
 
     // Deep-cloned level layout & interactive entities
@@ -496,12 +498,20 @@ function update(dt) {
     state.friction.mode = activeRoom.friction;
   }
 
+  const isZeroFriction = state.friction.mode === "zero";
+  const activeAccel = isZeroFriction ? state.friction.zeroAccel : state.friction.highAccel;
+
   if (ix !== 0 || iy !== 0) {
     const length = Math.hypot(ix, iy);
     const nx = ix / length;
     const ny = iy / length;
-    p.vx += nx * p.accel * dt;
-    p.vy += ny * p.accel * dt;
+
+    // Slight counter-steer assist on zero-friction floors to keep slides controllable.
+    const dot = nx * p.vx + ny * p.vy;
+    const counterBoost = isZeroFriction && dot < 0 ? 1.45 : 1.0;
+
+    p.vx += nx * activeAccel * counterBoost * dt;
+    p.vy += ny * activeAccel * counterBoost * dt;
     p.facing.x = nx;
     p.facing.y = ny;
   }
@@ -511,8 +521,9 @@ function update(dt) {
   p.vx *= damping;
   p.vy *= damping;
 
-  // Snap tiny residual drift to zero for crisp keyboard stops.
-  if (ix === 0 && iy === 0 && Math.hypot(p.vx, p.vy) < 4) {
+  // Snap tiny residual drift to zero (higher threshold on high-friction stone).
+  const stopThreshold = isZeroFriction ? 2 : 8;
+  if (ix === 0 && iy === 0 && Math.hypot(p.vx, p.vy) < stopThreshold) {
     p.vx = 0;
     p.vy = 0;
   }
