@@ -107,32 +107,28 @@ window.addEventListener("keyup", (event) => {
 const LEVELS = [
   {
     id: 1,
-    name: "West Alcove",
-    spawn: { x: 140, y: 620 },
+    name: "Calm Starter Basin",
+    spawn: { x: 180, y: 360 },
     rooms: [
-      { id: "west", x: 48, y: 48, w: 320, h: 624, label: "West Alcove", friction: "high" },
-      { id: "center", x: 400, y: 48, w: 500, h: 624, label: "Central Basin", friction: "zero" },
-      { id: "east", x: 932, y: 48, w: 300, h: 624, label: "East Vault", friction: "high" },
+      { id: "starter", x: 60, y: 90, w: 560, h: 540, label: "Starter Hall (Practice Move & F)", friction: "high" },
+      { id: "sanctuary", x: 652, y: 90, w: 568, h: 540, label: "Glide Gallery (Friction Practice)", friction: "zero" },
     ],
     geysers: [
-      { id: "G1", x: 220, y: 410, coreRadius: 28, steamRadius: 92, cycle: 4.5, offset: 0.0, state: "idle", timer: 0 },
-      { id: "G2", x: 540, y: 220, coreRadius: 28, steamRadius: 96, cycle: 5.0, offset: 1.5, state: "idle", timer: 0 },
-      { id: "G3", x: 780, y: 520, coreRadius: 28, steamRadius: 96, cycle: 4.8, offset: 2.8, state: "idle", timer: 0 },
+      // Gentle, safe ambient vents tucked away from the direct route to the gate.
+      { id: "G1", x: 220, y: 170, coreRadius: 24, steamRadius: 84, cycle: 6.0, offset: 0.0, state: "idle", timer: 0 },
+      { id: "G2", x: 1020, y: 500, coreRadius: 24, steamRadius: 84, cycle: 6.5, offset: 2.0, state: "idle", timer: 0 },
     ],
     bells: [
-      { id: "R1", note: "low", x: 180, y: 490, radius: 18, rung: false, swing: 0, gateId: "GATE_B" },
-      { id: "R2", note: "mid", x: 190, y: 150, radius: 18, rung: false, swing: 0, gateId: "GATE_A" },
-      { id: "R3", note: "high", x: 1080, y: 160, radius: 18, rung: false, swing: 0, gateId: "GATE_C" },
+      // One carillon rig directly along the sightline from spawn to the acoustic gate.
+      { id: "R1", note: "low", x: 460, y: 360, radius: 18, rung: false, swing: 0, gateId: "GATE_A" },
     ],
-    chordSequence: ["R1", "R2", "R3"],
+    chordSequence: ["R1"],
     gates: [
-      { id: "GATE_A", x: 368, y: 150, w: 32, h: 88, open: false, requiredBellIds: ["R2"], chordSequence: ["R1", "R2"] },
-      { id: "GATE_B", x: 368, y: 410, w: 32, h: 88, open: false, requiredBellIds: ["R1"], chordSequence: ["R1"] },
-      { id: "GATE_C", x: 900, y: 316, w: 32, h: 88, open: false, requiredBellIds: ["R3"], chordSequence: ["R1", "R2", "R3"] },
+      { id: "GATE_A", x: 620, y: 316, w: 32, h: 88, open: false, requiredBellIds: ["R1"], chordSequence: ["R1"] },
     ],
     pressure: {
-      baseRate: 2.2,
-      surgeBoost: 12,
+      baseRate: 0.0,
+      surgeBoost: 0,
       max: 100,
     },
   },
