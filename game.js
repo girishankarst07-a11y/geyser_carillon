@@ -213,6 +213,10 @@ function createInitialState(levelIndex = 0) {
       tier: "calm", // "calm" | "rising" | "critical"
     },
 
+    // Active interaction proximity markers
+    nearbyBellId: null,
+    nearbyGateId: null,
+
     // Active visual effects
     ripples: [],
   };
@@ -232,10 +236,58 @@ function getCurrentDrag() {
   return dryDrag;
 }
 
-// --- Carillon Interaction Helpers ---
+// --- Carillon & Gate Interaction Helpers ---
 function isBellInRange(bell) {
   const dist = Math.hypot(bell.x - state.player.x, bell.y - state.player.y);
   return dist <= state.player.interactRange + bell.radius;
+}
+
+function isGateInRange(gate) {
+  const closestX = Math.max(gate.x, Math.min(state.player.x, gate.x + gate.w));
+  const closestY = Math.max(gate.y, Math.min(state.player.y, gate.y + gate.h));
+  const dist = Math.hypot(state.player.x - closestX, state.player.y - closestY);
+  return dist <= state.player.interactRange * 0.75;
+}
+
+// --- Walkable Area & Solid Collision Helpers ---
+function pointInRect(x, y, rect) {
+  return x >= rect.x && x <= rect.x + rect.w && y >= rect.y && y <= rect.y + rect.h;
+}
+
+function isPointWalkable(x, y) {
+  // Inside any walkable room floor
+  for (const room of state.rooms) {
+    if (pointInRect(x, y, room)) {
+      return true;
+    }
+  }
+  // Inside any open acoustic gate doorway
+  for (const gate of state.gates) {
+    if (gate.open && pointInRect(x, y, gate)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function resolveSolidCollisions(p) {
+  // Push player out of solid carillon bell bases
+  for (const bell of state.bells) {
+    const dx = p.x - bell.x;
+    const dy = p.y - bell.y;
+    const dist = Math.hypot(dx, dy);
+    const minDist = p.radius + bell.radius;
+
+    if (dist < minDist) {
+      if (dist > 0.001) {
+        const push = minDist - dist;
+        p.x += (dx / dist) * push;
+        p.y += (dy / dist) * push;
+      } else {
+        p.x += minDist;
+      }
+    }
+  }
 }
 
 function ringBell(bell) {
@@ -343,13 +395,52 @@ function update(dt) {
     p.vy = (p.vy / speed) * p.maxSpeed;
   }
 
-  p.x += p.vx * dt;
-  p.y += p.vy * dt;
+  // Move along X and Y separately so the player slides smoothly along walls.
+  const nextX = p.x + p.vx * dt;
+  if (isPointWalkable(nextX, p.y)) {
+    p.x = nextX;
+  } else {
+    p.vx = 0;
+  }
 
-  // Keep player inside the single-screen world bounds.
+  const nextY = p.y + p.vy * dt;
+  if (isPointWalkable(p.x, nextY)) {
+    p.y = nextY;
+  } else {
+    p.vy = 0;
+  }
+
+  // Push player out of solid carillon bell bases, then keep within world bounds.
+  resolveSolidCollisions(p);
+
   const margin = p.radius + 24;
   p.x = Math.max(margin, Math.min(WORLD_WIDTH - margin, p.x));
-  p.y = Math.max(margin, Math.min(WORLD_HEIGHT - margin, p.y));
+  p.y = Math.max(HUD_HEIGHT + p.radius, Math.min(WORLD_HEIGHT - margin, p.y));
+
+  // Track nearest interactable carillon bell and gate for proximity detection.
+  state.nearbyBellId = null;
+  let closestBellDist = Infinity;
+  for (const bell of state.bells) {
+    const dist = Math.hypot(bell.x - p.x, bell.y - p.y);
+    if (dist <= p.interactRange + bell.radius && dist < closestBellDist) {
+      state.nearbyBellId = bell.id;
+      closestBellDist = dist;
+    }
+  }
+
+  state.nearbyGateId = null;
+  let closestGateDist = Infinity;
+  for (const gate of state.gates) {
+    if (isGateInRange(gate)) {
+      const cx = gate.x + gate.w / 2;
+      const cy = gate.y + gate.h / 2;
+      const dist = Math.hypot(cx - p.x, cy - p.y);
+      if (dist < closestGateDist) {
+        state.nearbyGateId = gate.id;
+        closestGateDist = dist;
+      }
+    }
+  }
 
   // Track hovered bell rig for mouse interaction.
   mouse.hoveredBellId = null;
@@ -495,11 +586,15 @@ function drawChimePipes() {
 }
 
 function drawGate(gate) {
+  const isNearby = state.nearbyGateId === gate.id;
+
   if (gate.open) {
     // Recessed open floor track
     ctx.fillStyle = "rgba(232, 196, 122, 0.12)";
     ctx.fillRect(gate.x, gate.y, gate.w, gate.h);
-    ctx.strokeStyle = "rgba(232, 196, 122, 0.45)";
+    ctx.strokeStyle = isNearby
+      ? "rgba(245, 214, 148, 0.8)"
+      : "rgba(232, 196, 122, 0.45)";
     ctx.lineWidth = 2;
     ctx.strokeRect(gate.x, gate.y, gate.w, gate.h);
   } else {
@@ -507,8 +602,8 @@ function drawGate(gate) {
     ctx.fillStyle = "#3a2923";
     ctx.fillRect(gate.x, gate.y, gate.w, gate.h);
 
-    ctx.strokeStyle = "#c9855c";
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = isNearby ? "#ffd2a6" : "#c9855c";
+    ctx.lineWidth = isNearby ? 3 : 2;
     ctx.strokeRect(gate.x, gate.y, gate.w, gate.h);
 
     // Vertical acoustic bars
@@ -520,6 +615,15 @@ function drawGate(gate) {
       ctx.lineTo(x, gate.y + gate.h - 6);
     }
     ctx.stroke();
+
+    // Compact lock cue when player stands near a closed gate
+    if (isNearby) {
+      ctx.fillStyle = "#f2cfb3";
+      ctx.font = "11px ui-monospace, SFMono-Regular, monospace";
+      ctx.textAlign = "center";
+      ctx.fillText(`Needs ${gate.requiredBellIds.join("+")}`, gate.x + gate.w / 2, gate.y - 8);
+      ctx.textAlign = "left";
+    }
   }
 }
 
