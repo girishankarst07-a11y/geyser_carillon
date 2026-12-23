@@ -140,30 +140,32 @@ const LEVELS = [
   {
     id: 2,
     name: "Flooded Choir",
-    spawn: { x: 140, y: 620 },
+    spawn: { x: 140, y: 540 },
     rooms: [
-      { id: "west", x: 48, y: 48, w: 320, h: 624, label: "West Alcove", friction: "high" },
-      { id: "center", x: 400, y: 48, w: 500, h: 624, label: "Central Basin", friction: "zero" },
-      { id: "east", x: 932, y: 48, w: 300, h: 624, label: "East Vault", friction: "high" },
+      { id: "west", x: 48, y: 90, w: 280, h: 540, label: "West Landing", friction: "high" },
+      { id: "north", x: 360, y: 90, w: 540, h: 255, label: "North Basin (Glide)", friction: "zero" },
+      { id: "south", x: 360, y: 375, w: 540, h: 255, label: "South Basin (Grip)", friction: "high" },
+      { id: "bridge", x: 580, y: 335, w: 100, h: 50, label: "", friction: "high" },
+      { id: "east", x: 932, y: 90, w: 300, h: 540, label: "East Choir Vault", friction: "zero" },
     ],
     geysers: [
-      { id: "G1", x: 220, y: 410, coreRadius: 30, steamRadius: 96, cycle: 3.8, offset: 0.0, state: "idle", timer: 0 },
-      { id: "G2", x: 540, y: 210, coreRadius: 30, steamRadius: 100, cycle: 4.0, offset: 0.9, state: "idle", timer: 0 },
-      { id: "G3", x: 800, y: 230, coreRadius: 30, steamRadius: 100, cycle: 4.2, offset: 1.8, state: "idle", timer: 0 },
-      { id: "G4", x: 540, y: 530, coreRadius: 30, steamRadius: 96, cycle: 3.6, offset: 2.5, state: "idle", timer: 0 },
-      { id: "G5", x: 780, y: 550, coreRadius: 30, steamRadius: 96, cycle: 4.0, offset: 3.1, state: "idle", timer: 0 },
+      { id: "G1", x: 190, y: 260, coreRadius: 26, steamRadius: 88, cycle: 4.0, offset: 0.0, state: "idle", timer: 0 },
+      { id: "G2", x: 480, y: 210, coreRadius: 28, steamRadius: 94, cycle: 3.8, offset: 0.9, state: "idle", timer: 0 },
+      { id: "G3", x: 780, y: 220, coreRadius: 28, steamRadius: 94, cycle: 4.2, offset: 1.8, state: "idle", timer: 0 },
+      { id: "G4", x: 490, y: 505, coreRadius: 28, steamRadius: 92, cycle: 3.6, offset: 2.5, state: "idle", timer: 0 },
+      { id: "G5", x: 780, y: 505, coreRadius: 28, steamRadius: 92, cycle: 4.0, offset: 3.1, state: "idle", timer: 0 },
     ],
     bells: [
-      { id: "R1", note: "low", x: 180, y: 500, radius: 18, rung: false, swing: 0, gateId: "GATE_B" },
-      { id: "R2", note: "mid", x: 210, y: 150, radius: 18, rung: false, swing: 0, gateId: "GATE_A" },
-      { id: "R3", note: "high", x: 650, y: 360, radius: 18, rung: false, swing: 0, gateId: "GATE_C" },
-      { id: "R4", note: "octave", x: 1080, y: 160, radius: 18, rung: false, swing: 0, gateId: "GATE_C" },
+      { id: "R1", note: "low", x: 220, y: 520, radius: 18, rung: false, swing: 0, gateId: "GATE_B" },
+      { id: "R2", note: "mid", x: 630, y: 170, radius: 18, rung: false, swing: 0, gateId: "GATE_A" },
+      { id: "R3", note: "high", x: 630, y: 530, radius: 18, rung: false, swing: 0, gateId: "GATE_C" },
+      { id: "R4", note: "octave", x: 1080, y: 210, radius: 18, rung: false, swing: 0, gateId: "GATE_C" },
     ],
     chordSequence: ["R1", "R2", "R3", "R4"],
     gates: [
-      { id: "GATE_A", x: 368, y: 150, w: 32, h: 88, open: false, requiredBellIds: ["R2"], chordSequence: ["R2", "R1"] },
-      { id: "GATE_B", x: 368, y: 410, w: 32, h: 88, open: false, requiredBellIds: ["R1"], chordSequence: ["R1"] },
-      { id: "GATE_C", x: 900, y: 316, w: 32, h: 88, open: false, requiredBellIds: ["R3", "R4"], chordSequence: ["R1", "R3", "R4"] },
+      { id: "GATE_B", x: 328, y: 460, w: 32, h: 88, open: false, requiredBellIds: ["R1"], chordSequence: ["R1"] },
+      { id: "GATE_A", x: 328, y: 160, w: 32, h: 88, open: false, requiredBellIds: ["R2"], chordSequence: ["R1", "R2"] },
+      { id: "GATE_C", x: 900, y: 170, w: 32, h: 88, open: false, requiredBellIds: ["R3"], chordSequence: ["R2", "R3"] },
     ],
     exit: { x: 1080, y: 520, radius: 34 },
     pressure: {
@@ -788,13 +790,15 @@ function drawRoomFloor(room) {
   ctx.strokeRect(room.x, room.y, room.w, room.h);
 
   // Room nameplate + friction badge
-  ctx.fillStyle = isZero ? "rgba(162, 224, 245, 0.55)" : "rgba(216, 194, 152, 0.42)";
-  ctx.font = "bold 11px ui-monospace, SFMono-Regular, monospace";
-  ctx.fillText(
-    `${room.label.toUpperCase()}  [${isZero ? "ZERO FRICTION" : "HIGH FRICTION"}]`,
-    room.x + 12,
-    room.y + 20
-  );
+  if (room.label) {
+    ctx.fillStyle = isZero ? "rgba(162, 224, 245, 0.55)" : "rgba(216, 194, 152, 0.42)";
+    ctx.font = "bold 11px ui-monospace, SFMono-Regular, monospace";
+    ctx.fillText(
+      `${room.label.toUpperCase()}  [${isZero ? "ZERO FRICTION" : "HIGH FRICTION"}]`,
+      room.x + 12,
+      room.y + 20
+    );
+  }
 }
 
 function drawChimePipes() {
