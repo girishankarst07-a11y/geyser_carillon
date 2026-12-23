@@ -26,6 +26,42 @@ resizeCanvas();
 
 // Simple input state (extend as needed).
 const keys = new Set();
+const mouse = {
+  x: 0,
+  y: 0,
+  inside: false,
+  hoveredBellId: null,
+};
+
+function toWorldCoords(event) {
+  const rect = canvas.getBoundingClientRect();
+  return {
+    x: ((event.clientX - rect.left) / rect.width) * WORLD_WIDTH,
+    y: ((event.clientY - rect.top) / rect.height) * WORLD_HEIGHT,
+  };
+}
+
+canvas.addEventListener("mousemove", (event) => {
+  const pos = toWorldCoords(event);
+  mouse.x = pos.x;
+  mouse.y = pos.y;
+  mouse.inside = true;
+});
+
+canvas.addEventListener("mouseleave", () => {
+  mouse.inside = false;
+  mouse.hoveredBellId = null;
+});
+
+canvas.addEventListener("mousedown", (event) => {
+  if (event.button !== 0 || state.phase !== "playing") {
+    return;
+  }
+  const pos = toWorldCoords(event);
+  mouse.x = pos.x;
+  mouse.y = pos.y;
+  tryMouseInteractBell();
+});
 
 window.addEventListener("keydown", (event) => {
   const key = event.key.toLowerCase();
@@ -36,6 +72,8 @@ window.addEventListener("keydown", (event) => {
 
   if (key === "r") {
     resetLevel(state.levelIndex);
+  } else if ((key === "e" || key === " ") && state.phase === "playing") {
+    tryKeyboardInteractBell();
   }
 });
 
@@ -136,8 +174,9 @@ function createInitialState(levelIndex = 0) {
       vx: 0,
       vy: 0,
       radius: 14,
-      accel: 1200,
-      maxSpeed: 230,
+      accel: 1850,
+      maxSpeed: 245,
+      interactRange: 88,
       facing: { x: 0, y: -1 },
     },
 
@@ -193,6 +232,72 @@ function getCurrentDrag() {
   return dryDrag;
 }
 
+// --- Carillon Interaction Helpers ---
+function isBellInRange(bell) {
+  const dist = Math.hypot(bell.x - state.player.x, bell.y - state.player.y);
+  return dist <= state.player.interactRange + bell.radius;
+}
+
+function ringBell(bell) {
+  bell.rung = true;
+  bell.swing = 1.0;
+
+  // Emit expanding sound ripple from the bell.
+  state.ripples.push({
+    x: bell.x,
+    y: bell.y,
+    radius: bell.radius,
+    maxRadius: 280,
+    alpha: 0.9,
+  });
+
+  // Advance chord sequence if this is the expected next bell.
+  const expectedId = state.chord.sequence[state.chord.index];
+  if (!state.chord.complete && bell.id === expectedId) {
+    state.chord.index += 1;
+    if (state.chord.index >= state.chord.sequence.length) {
+      state.chord.complete = true;
+    }
+  }
+
+  // Open any acoustic gates whose required bells are now rung.
+  for (const gate of state.gates) {
+    if (!gate.open && gate.requiredBellIds.every((id) => state.bells.some((b) => b.id === id && b.rung))) {
+      gate.open = true;
+    }
+  }
+
+  // Add slight eruption pressure surge.
+  state.pressure.current = Math.min(state.pressure.max, state.pressure.current + state.pressure.surgeBoost);
+}
+
+function tryMouseInteractBell() {
+  if (!mouse.hoveredBellId) {
+    return;
+  }
+  const bell = state.bells.find((b) => b.id === mouse.hoveredBellId);
+  if (bell && isBellInRange(bell)) {
+    ringBell(bell);
+  }
+}
+
+function tryKeyboardInteractBell() {
+  let nearest = null;
+  let nearestDist = Infinity;
+
+  for (const bell of state.bells) {
+    const dist = Math.hypot(bell.x - state.player.x, bell.y - state.player.y);
+    if (dist <= state.player.interactRange + bell.radius && dist < nearestDist) {
+      nearest = bell;
+      nearestDist = dist;
+    }
+  }
+
+  if (nearest) {
+    ringBell(nearest);
+  }
+}
+
 // --- Game Update ---
 function update(dt) {
   state.elapsed += dt;
@@ -225,6 +330,12 @@ function update(dt) {
   p.vx *= damping;
   p.vy *= damping;
 
+  // Snap tiny residual drift to zero for crisp keyboard stops.
+  if (ix === 0 && iy === 0 && Math.hypot(p.vx, p.vy) < 4) {
+    p.vx = 0;
+    p.vy = 0;
+  }
+
   // Clamp to max speed.
   const speed = Math.hypot(p.vx, p.vy);
   if (speed > p.maxSpeed) {
@@ -240,7 +351,38 @@ function update(dt) {
   p.x = Math.max(margin, Math.min(WORLD_WIDTH - margin, p.x));
   p.y = Math.max(margin, Math.min(WORLD_HEIGHT - margin, p.y));
 
-  // TODO: Update geysers, carillon bells, chord progress, acoustic gates, pressure, and ripples.
+  // Track hovered bell rig for mouse interaction.
+  mouse.hoveredBellId = null;
+  if (mouse.inside) {
+    for (const bell of state.bells) {
+      const distToMouse = Math.hypot(mouse.x - bell.x, mouse.y - bell.y);
+      if (distToMouse <= bell.radius + 14) {
+        mouse.hoveredBellId = bell.id;
+        break;
+      }
+    }
+  }
+  const hoveredBell = state.bells.find((b) => b.id === mouse.hoveredBellId);
+  canvas.style.cursor = hoveredBell && isBellInRange(hoveredBell) ? "pointer" : "default";
+
+  // Decay bell swing animations.
+  for (const bell of state.bells) {
+    if (bell.swing > 0) {
+      bell.swing = Math.max(0, bell.swing - dt * 2.2);
+    }
+  }
+
+  // Expand and fade sound ripples.
+  for (let i = state.ripples.length - 1; i >= 0; i -= 1) {
+    const r = state.ripples[i];
+    r.radius += 240 * dt;
+    r.alpha = Math.max(0, 1 - r.radius / r.maxRadius);
+    if (r.radius >= r.maxRadius) {
+      state.ripples.splice(i, 1);
+    }
+  }
+
+  // TODO: Update geysers, pressure tier, Listener AI, and room/gate collisions.
 }
 
 // --- Game Draw ---
@@ -250,42 +392,134 @@ function draw() {
   ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
 
   // Inner basin floor placeholder
-  ctx.fillStyle = "#22262c";
+  ctx.fillStyle = "#181c22";
   ctx.fillRect(24, 24, WORLD_WIDTH - 48, WORLD_HEIGHT - 48);
 
-  // Subtle rim border around walkable space
-  ctx.strokeStyle = "#4d4537";
-  ctx.lineWidth = 2;
-  ctx.strokeRect(24, 24, WORLD_WIDTH - 48, WORLD_HEIGHT - 48);
+  // Walkable rooms
+  for (const room of state.rooms) {
+    ctx.fillStyle = "#262b33";
+    ctx.fillRect(room.x, room.y, room.w, room.h);
+    ctx.strokeStyle = "#4d4537";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(room.x, room.y, room.w, room.h);
+  }
 
-  // TODO: Draw floor pipes, geysers, acoustic gates, carillon rigs, and ripples.
+  // Acoustic gates
+  for (const gate of state.gates) {
+    if (gate.open) {
+      ctx.strokeStyle = "rgba(180, 150, 96, 0.35)";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(gate.x, gate.y, gate.w, gate.h);
+    } else {
+      ctx.fillStyle = "#4a332a";
+      ctx.fillRect(gate.x, gate.y, gate.w, gate.h);
+      ctx.strokeStyle = "#b87a56";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(gate.x, gate.y, gate.w, gate.h);
+    }
+  }
+
+  // Expanding sound ripples
+  for (const r of state.ripples) {
+    ctx.strokeStyle = `rgba(235, 198, 128, ${r.alpha * 0.7})`;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(r.x, r.y, r.radius, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Carillon bells
+  for (const bell of state.bells) {
+    const inRange = isBellInRange(bell);
+    const hovered = mouse.hoveredBellId === bell.id;
+    const isNext = !state.chord.complete && state.chord.sequence[state.chord.index] === bell.id;
+    const swingOffset = Math.sin(state.elapsed * 22) * bell.swing * 5;
+
+    // Highlight ring when player is within interaction range
+    if (inRange) {
+      ctx.strokeStyle = hovered
+        ? "rgba(255, 224, 148, 0.95)"
+        : "rgba(235, 198, 128, 0.55)";
+      ctx.lineWidth = hovered ? 3 : 2;
+      ctx.beginPath();
+      ctx.arc(bell.x, bell.y, bell.radius + 10, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Bell body
+    ctx.fillStyle = bell.rung ? "#e8c47a" : isNext ? "#b89658" : "#6c6252";
+    ctx.beginPath();
+    ctx.arc(bell.x + swingOffset, bell.y, bell.radius, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = "#1b1e24";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Bell label
+    ctx.fillStyle = "#0c0d10";
+    ctx.font = "bold 12px ui-monospace, SFMono-Regular, monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(bell.id, bell.x + swingOffset, bell.y);
+
+    // Compact prompt when hovered and in range
+    if (hovered && inRange) {
+      ctx.fillStyle = "#f2dfb3";
+      ctx.font = "12px ui-monospace, SFMono-Regular, monospace";
+      ctx.fillText("Click / E", bell.x, bell.y - bell.radius - 18);
+    }
+  }
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+
+  const p = state.player;
 
   // Player lantern glow (dim warm circle)
-  const glow = ctx.createRadialGradient(
-    state.player.x,
-    state.player.y,
-    8,
-    state.player.x,
-    state.player.y,
-    130
-  );
+  const glow = ctx.createRadialGradient(p.x, p.y, 8, p.x, p.y, 130);
   glow.addColorStop(0, "rgba(235, 198, 128, 0.28)");
   glow.addColorStop(1, "rgba(235, 198, 128, 0)");
   ctx.fillStyle = glow;
   ctx.beginPath();
-  ctx.arc(state.player.x, state.player.y, 130, 0, Math.PI * 2);
+  ctx.arc(p.x, p.y, 130, 0, Math.PI * 2);
   ctx.fill();
 
-  // Player placeholder
+  // Interaction range ring around the player
+  ctx.save();
+  ctx.setLineDash([6, 6]);
+  ctx.strokeStyle = "rgba(232, 210, 162, 0.32)";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, p.interactRange, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+
+  // Player body
   ctx.fillStyle = "#e8d2a2";
   ctx.beginPath();
-  ctx.arc(state.player.x, state.player.y, state.player.radius, 0, Math.PI * 2);
+  ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
   ctx.fill();
 
-  // Minimal corner status text (remove or replace with HUD later)
-  ctx.fillStyle = "rgba(216, 200, 168, 0.7)";
+  // Facing indicator dot
+  ctx.fillStyle = "#1b1e24";
+  ctx.beginPath();
+  ctx.arc(
+    p.x + p.facing.x * (p.radius - 5),
+    p.y + p.facing.y * (p.radius - 5),
+    3.5,
+    0,
+    Math.PI * 2
+  );
+  ctx.fill();
+
+  // Minimal corner status text
+  ctx.fillStyle = "rgba(216, 200, 168, 0.78)";
   ctx.font = "14px ui-monospace, SFMono-Regular, monospace";
-  ctx.fillText("WASD / Arrows: Move   R: Instant Restart", 40, 50);
+  ctx.fillText(
+    `WASD/Arrows: Move   Click or E/Space: Ring nearby bell   R: Restart   Chord: ${state.chord.index}/${state.chord.sequence.length}`,
+    40,
+    38
+  );
 }
 
 // --- Main Animation Loop ---
