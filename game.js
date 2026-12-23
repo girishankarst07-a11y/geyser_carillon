@@ -122,9 +122,9 @@ const LEVELS = [
     ],
     chordSequence: ["R1", "R2", "R3"],
     gates: [
-      { id: "GATE_A", x: 368, y: 150, w: 32, h: 88, open: false, requiredBellIds: ["R2"] },
-      { id: "GATE_B", x: 368, y: 410, w: 32, h: 88, open: false, requiredBellIds: ["R1"] },
-      { id: "GATE_C", x: 900, y: 316, w: 32, h: 88, open: false, requiredBellIds: ["R3"] },
+      { id: "GATE_A", x: 368, y: 150, w: 32, h: 88, open: false, requiredBellIds: ["R2"], chordSequence: ["R1", "R2"] },
+      { id: "GATE_B", x: 368, y: 410, w: 32, h: 88, open: false, requiredBellIds: ["R1"], chordSequence: ["R1"] },
+      { id: "GATE_C", x: 900, y: 316, w: 32, h: 88, open: false, requiredBellIds: ["R3"], chordSequence: ["R1", "R2", "R3"] },
     ],
     pressure: {
       baseRate: 2.2,
@@ -156,9 +156,9 @@ const LEVELS = [
     ],
     chordSequence: ["R1", "R2", "R3", "R4"],
     gates: [
-      { id: "GATE_A", x: 368, y: 150, w: 32, h: 88, open: false, requiredBellIds: ["R2"] },
-      { id: "GATE_B", x: 368, y: 410, w: 32, h: 88, open: false, requiredBellIds: ["R1"] },
-      { id: "GATE_C", x: 900, y: 316, w: 32, h: 88, open: false, requiredBellIds: ["R3", "R4"] },
+      { id: "GATE_A", x: 368, y: 150, w: 32, h: 88, open: false, requiredBellIds: ["R2"], chordSequence: ["R2", "R1"] },
+      { id: "GATE_B", x: 368, y: 410, w: 32, h: 88, open: false, requiredBellIds: ["R1"], chordSequence: ["R1"] },
+      { id: "GATE_C", x: 900, y: 316, w: 32, h: 88, open: false, requiredBellIds: ["R3", "R4"], chordSequence: ["R1", "R3", "R4"] },
     ],
     pressure: {
       baseRate: 3.4,
@@ -213,6 +213,7 @@ function createInitialState(levelIndex = 0) {
     gates: def.gates.map((g) => ({
       ...g,
       requiredBellIds: [...g.requiredBellIds],
+      chordSequence: [...g.chordSequence],
     })),
 
     // Carillon chord progression
@@ -364,10 +365,24 @@ function ringBell(bell) {
     }
   }
 
-  // Open any acoustic gates whose required bells are now rung.
+function doesHistoryMatchSequence(history, sequence) {
+  if (!sequence || sequence.length === 0 || history.length < sequence.length) {
+    return false;
+  }
+  // history[0] is the most recent strike; compare in reverse chronological order.
+  for (let i = 0; i < sequence.length; i += 1) {
+    if (history[i].bellId !== sequence[sequence.length - 1 - i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+  // Open any acoustic gates whose harmonic chord sequence was just played.
   for (const gate of state.gates) {
-    if (!gate.open && gate.requiredBellIds.every((id) => state.bells.some((b) => b.id === id && b.rung))) {
+    if (!gate.open && doesHistoryMatchSequence(state.strikeHistory, gate.chordSequence)) {
       gate.open = true;
+      setFeedback(`${gate.id} unlocked (${gate.chordSequence.join(" › ")})`, "ok", 2.2);
     }
   }
 
@@ -699,7 +714,7 @@ function drawGate(gate) {
       ctx.fillStyle = "#f2cfb3";
       ctx.font = "11px ui-monospace, SFMono-Regular, monospace";
       ctx.textAlign = "center";
-      ctx.fillText(`Needs ${gate.requiredBellIds.join("+")}`, gate.x + gate.w / 2, gate.y - 8);
+      ctx.fillText(`Chord: ${gate.chordSequence.join(" › ")}`, gate.x + gate.w / 2, gate.y - 8);
       ctx.textAlign = "left";
     }
   }
