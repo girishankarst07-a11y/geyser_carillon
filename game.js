@@ -343,6 +343,8 @@ let state = createInitialState(0);
 
 function resetLevel(levelIndex = state.levelIndex) {
   state = createInitialState(levelIndex);
+  mouse.hoveredBellId = null;
+  audio.lastTier = "recovery";
 }
 
 // Helper to get active drag factor from current room friction mode.
