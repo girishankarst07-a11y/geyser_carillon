@@ -156,10 +156,10 @@ const LEVELS = [
       { id: "G5", x: 780, y: 505, coreRadius: 28, steamRadius: 92, cycle: 4.0, offset: 3.1, state: "idle", timer: 0 },
     ],
     bells: [
-      { id: "R1", note: "low", x: 220, y: 520, radius: 18, rung: false, swing: 0, gateId: "GATE_B" },
-      { id: "R2", note: "mid", x: 630, y: 170, radius: 18, rung: false, swing: 0, gateId: "GATE_A" },
-      { id: "R3", note: "high", x: 630, y: 530, radius: 18, rung: false, swing: 0, gateId: "GATE_C" },
-      { id: "R4", note: "octave", x: 1080, y: 210, radius: 18, rung: false, swing: 0, gateId: "GATE_C" },
+      { id: "R1", note: "low", x: 220, y: 505, radius: 18, rung: false, swing: 0, gateId: "GATE_B" },
+      { id: "R2", note: "mid", x: 615, y: 205, radius: 18, rung: false, swing: 0, gateId: "GATE_A" },
+      { id: "R3", note: "high", x: 615, y: 495, radius: 18, rung: false, swing: 0, gateId: "GATE_C" },
+      { id: "R4", note: "octave", x: 1080, y: 230, radius: 18, rung: false, swing: 0, gateId: "GATE_C" },
     ],
     chordSequence: ["R1", "R2", "R3", "R4"],
     gates: [
@@ -696,10 +696,10 @@ function update(dt) {
   // Timed eruption pressure cycle (enabled on Level 2+).
   const pr = state.pressure;
   if (pr.cycleEnabled) {
-    const RECOVERY_END = 3.0;
-    const RISING_END = 8.5;
-    const WARNING_END = 11.0;
-    const ERUPTION_END = 13.5;
+    const RECOVERY_END = 3.5;
+    const RISING_END = 10.0;
+    const WARNING_END = 13.0;
+    const ERUPTION_END = 16.0;
 
     pr.cycleTimer = (pr.cycleTimer + dt) % ERUPTION_END;
 
