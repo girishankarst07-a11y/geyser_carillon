@@ -77,7 +77,7 @@ window.addEventListener("keydown", (event) => {
   }
   keys.add(key);
 
-  if (key === "r") {
+  if (key === "r" || (state.phase === "lost" && (key === "enter" || key === " "))) {
     resetLevel(state.levelIndex);
   } else if (key === "f" && state.phase === "playing") {
     toggleCurrentRoomFriction();
@@ -325,10 +325,18 @@ function pointInRect(x, y, rect) {
   return x >= rect.x && x <= rect.x + rect.w && y >= rect.y && y <= rect.y + rect.h;
 }
 
+function isRoomBlockedByEruption(room) {
+  return (
+    state.pressure.cycleEnabled &&
+    state.pressure.tier === "eruption" &&
+    room.id === "bridge"
+  );
+}
+
 function isPointWalkable(x, y) {
-  // Inside any walkable room floor
+  // Inside any walkable room floor (unless temporarily sealed by an eruption)
   for (const room of state.rooms) {
-    if (pointInRect(x, y, room)) {
+    if (!isRoomBlockedByEruption(room) && pointInRect(x, y, room)) {
       return true;
     }
   }
@@ -711,6 +719,22 @@ function update(dt) {
       pr.tier = "eruption";
       pr.phaseRemaining = ERUPTION_END - pr.cycleTimer;
       pr.current = pr.max;
+
+      // Scald loss if player stands inside any active geyser core or sealed bridge during eruption.
+      for (const g of state.geysers) {
+        const dist = Math.hypot(p.x - g.x, p.y - g.y);
+        if (dist < g.coreRadius + p.radius * 0.45) {
+          state.phase = "lost";
+          state.loseReason = "scalded";
+          return;
+        }
+      }
+      const bridge = state.rooms.find((r) => r.id === "bridge");
+      if (bridge && pointInRect(p.x, p.y, bridge)) {
+        state.phase = "lost";
+        state.loseReason = "scalded";
+        return;
+      }
     }
   } else {
     pr.tier = "recovery";
@@ -1232,6 +1256,91 @@ function drawExit() {
   ctx.textBaseline = "alphabetic";
 }
 
+function drawEruptionRouteCues() {
+  if (!state.pressure.cycleEnabled) return;
+  const tier = state.pressure.tier;
+  if (tier !== "warning" && tier !== "eruption") return;
+
+  const bridge = state.rooms.find((r) => r.id === "bridge");
+  if (!bridge) return;
+
+  const pulse = 0.5 + 0.5 * Math.sin(state.elapsed * (tier === "eruption" ? 18 : 12));
+  const cx = bridge.x + bridge.w / 2;
+  const cy = bridge.y + bridge.h / 2;
+
+  // Threatened / blocked central bridge overlay
+  ctx.fillStyle =
+    tier === "eruption"
+      ? "rgba(255, 138, 72, 0.72)"
+      : `rgba(255, 152, 84, ${0.18 + pulse * 0.22})`;
+  ctx.fillRect(bridge.x, bridge.y, bridge.w, bridge.h);
+
+  ctx.strokeStyle = tier === "eruption" ? "#fff0c2" : "#ff8f5c";
+  ctx.lineWidth = tier === "eruption" ? 3 : 2;
+  ctx.strokeRect(bridge.x, bridge.y, bridge.w, bridge.h);
+
+  ctx.fillStyle = tier === "eruption" ? "#0c0d10" : "#ffd6b8";
+  ctx.font = "bold 10px ui-monospace, SFMono-Regular, monospace";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(
+    tier === "eruption" ? "BLOCKED" : "SEALING",
+    cx,
+    cy
+  );
+
+  // Subtle green-tinted safe-alternative indicators on open perimeter gates
+  for (const gate of state.gates) {
+    if (gate.open) {
+      ctx.strokeStyle = "rgba(128, 224, 168, 0.75)";
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(gate.x - 2, gate.y - 2, gate.w + 4, gate.h + 4);
+      ctx.fillStyle = "rgba(162, 240, 192, 0.9)";
+      ctx.font = "bold 10px ui-monospace, SFMono-Regular, monospace";
+      ctx.fillText("SAFE", gate.x + gate.w / 2, gate.y - 8);
+    }
+  }
+
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+}
+
+function drawLoseOverlay() {
+  if (state.phase !== "lost") return;
+
+  ctx.fillStyle = "rgba(12, 8, 8, 0.76)";
+  ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  const cardW = 420;
+  const cardH = 180;
+  const cardX = (WORLD_WIDTH - cardW) / 2;
+  const cardY = (WORLD_HEIGHT - cardH) / 2;
+
+  ctx.fillStyle = "#1c1616";
+  ctx.fillRect(cardX, cardY, cardW, cardH);
+  ctx.strokeStyle = "#f08a6c";
+  ctx.lineWidth = 2.5;
+  ctx.strokeRect(cardX, cardY, cardW, cardH);
+
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#ff9a76";
+  ctx.font = "bold 28px ui-monospace, SFMono-Regular, monospace";
+  ctx.fillText(
+    state.loseReason === "scalded" ? "SCALDED" : "LOST",
+    WORLD_WIDTH / 2,
+    cardY + 62
+  );
+
+  ctx.fillStyle = "rgba(232, 212, 196, 0.85)";
+  ctx.font = "14px ui-monospace, SFMono-Regular, monospace";
+  ctx.fillText("Caught in an active eruption route", WORLD_WIDTH / 2, cardY + 98);
+
+  ctx.fillStyle = "#ffd6c2";
+  ctx.font = "bold 14px ui-monospace, SFMono-Regular, monospace";
+  ctx.fillText("R / Enter / Space  —  Instant Restart", WORLD_WIDTH / 2, cardY + 142);
+  ctx.textAlign = "left";
+}
+
 function drawWinOverlay() {
   if (state.phase !== "won") return;
 
@@ -1297,6 +1406,9 @@ function draw() {
   for (const room of state.rooms) {
     drawRoomFloor(room);
   }
+
+  // Dynamic route warning / blocked bridge & safe-gate cues (Level 2+)
+  drawEruptionRouteCues();
 
   // Diegetic brass pipes linking bells to gates
   drawChimePipes();
@@ -1420,8 +1532,9 @@ function draw() {
     ctx.textAlign = "left";
   }
 
-  // Win state overlay
+  // Win / lose state overlays
   drawWinOverlay();
+  drawLoseOverlay();
 }
 
 // --- Main Animation Loop ---
