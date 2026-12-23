@@ -247,6 +247,7 @@ function createInitialState(levelIndex = 0) {
 
     // Active visual effects
     ripples: [],
+    floatingNotes: [],
   };
 }
 
@@ -349,14 +350,28 @@ function ringBell(bell) {
     state.strikeHistory.pop();
   }
 
-  setFeedback(`Played ${bell.id} (${noteLabel})`, isCorrect ? "ok" : "warn");
+  setFeedback(
+    isCorrect ? `✓ ${bell.id} (${noteLabel})` : `✕ Wrong note: ${bell.id} (${noteLabel})`,
+    isCorrect ? "ok" : "warn"
+  );
 
-  // Emit expanding sound ripple from the bell.
+  // Brief floating note popup above the struck bell.
+  state.floatingNotes.push({
+    x: bell.x,
+    y: bell.y - bell.radius - 14,
+    text: isCorrect ? `✓ ${noteLabel}` : `✕ ${noteLabel}`,
+    color: isCorrect ? "#ffe094" : "#f0947a",
+    timer: 0.9,
+    maxTimer: 0.9,
+  });
+
+  // Emit expanding sound ripple from the bell (gold = correct, coral = wrong).
   state.ripples.push({
     x: bell.x,
     y: bell.y,
     radius: bell.radius,
-    maxRadius: 280,
+    maxRadius: isCorrect ? 280 : 190,
+    color: isCorrect ? "235, 198, 128" : "240, 148, 122",
     alpha: 0.9,
   });
 
@@ -579,6 +594,16 @@ function update(dt) {
     state.feedback.timer -= dt;
     if (state.feedback.timer <= 0) {
       state.feedback = null;
+    }
+  }
+
+  // Rise and fade floating note popups.
+  for (let i = state.floatingNotes.length - 1; i >= 0; i -= 1) {
+    const fn = state.floatingNotes[i];
+    fn.y -= 32 * dt;
+    fn.timer -= dt;
+    if (fn.timer <= 0) {
+      state.floatingNotes.splice(i, 1);
     }
   }
 
@@ -977,7 +1002,8 @@ function draw() {
 
   // Expanding sound ripples
   for (const r of state.ripples) {
-    ctx.strokeStyle = `rgba(235, 198, 128, ${r.alpha * 0.7})`;
+    const rgb = r.color || "235, 198, 128";
+    ctx.strokeStyle = `rgba(${rgb}, ${r.alpha * 0.72})`;
     ctx.lineWidth = 2.5;
     ctx.beginPath();
     ctx.arc(r.x, r.y, r.radius, 0, Math.PI * 2);
@@ -988,6 +1014,17 @@ function draw() {
   for (const bell of state.bells) {
     drawBell(bell);
   }
+
+  // Floating note feedback above struck bells
+  ctx.font = "bold 13px ui-monospace, SFMono-Regular, monospace";
+  ctx.textAlign = "center";
+  for (const fn of state.floatingNotes) {
+    ctx.globalAlpha = Math.max(0, fn.timer / fn.maxTimer);
+    ctx.fillStyle = fn.color;
+    ctx.fillText(fn.text, fn.x, fn.y);
+  }
+  ctx.globalAlpha = 1;
+  ctx.textAlign = "left";
 
   // Player & lantern
   drawPlayer();
@@ -1011,10 +1048,14 @@ function draw() {
     : "—";
 
   const openGates = state.gates.filter((g) => g.open).length;
-  ctx.fillStyle = "rgba(216, 200, 168, 0.85)";
+  const chordPips = state.chord.sequence
+    .map((_, i) => (i < state.chord.index ? "●" : "○"))
+    .join(" ");
+
+  ctx.fillStyle = "rgba(216, 200, 168, 0.88)";
   ctx.font = "13px ui-monospace, SFMono-Regular, monospace";
   ctx.fillText(
-    `LVL ${state.levelId}  |  GATES ${openGates}/${state.gates.length}  |  CHORD ${state.chord.index}/${state.chord.sequence.length}  |  NOTE: ${noteText}  |  RECENT: ${historyText}`,
+    `LVL ${state.levelId}  |  GATES ${openGates}/${state.gates.length}  |  CHORD ${chordPips}  |  NOTE: ${noteText}  |  RECENT: ${historyText}`,
     24,
     24
   );
