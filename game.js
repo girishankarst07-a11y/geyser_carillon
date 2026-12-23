@@ -1609,37 +1609,52 @@ function draw() {
   ctx.lineTo(WORLD_WIDTH, HUD_HEIGHT - 8);
   ctx.stroke();
 
-  // Minimal placeholder HUD text inside the reserved bar
+  // Structured HUD bar
   const noteText = state.lastNote
     ? `${state.lastNote.bellId} (${state.lastNote.label})`
     : "—";
   const historyText = state.strikeHistory.length
     ? state.strikeHistory.map((s) => s.label).join(" › ")
     : "—";
-
   const openGates = state.gates.filter((g) => g.open).length;
   const chordPips = state.chord.sequence
     .map((_, i) => (i < state.chord.index ? "●" : "○"))
     .join(" ");
-  const frictionLabel = state.friction.mode === "zero" ? "ZERO" : "HIGH";
+  const isZero = state.friction.mode === "zero";
+  const frictionLabel = isZero ? "ZERO" : "HIGH";
+  const objectiveText = state.levelCleared
+    ? "OBJECTIVE: Reach the EXIT seal"
+    : state.levelIndex === 0
+      ? "OBJECTIVE: Ring R1 to unlock GATE_A"
+      : `OBJECTIVE: Unlock acoustic gates (${openGates}/${state.gates.length})`;
 
-  ctx.fillStyle = "rgba(216, 200, 168, 0.88)";
-  ctx.font = "13px ui-monospace, SFMono-Regular, monospace";
+  ctx.fillStyle = "rgba(232, 214, 176, 0.92)";
+  ctx.font = "bold 13px ui-monospace, SFMono-Regular, monospace";
   ctx.fillText(
-    `LVL ${state.levelId}  |  GATES ${openGates}/${state.gates.length}  |  CHORD ${chordPips}  |  FRICTION: ${frictionLabel}  |  NOTE: ${noteText}  |  RECENT: ${historyText}`,
+    `LVL ${state.levelId}: ${state.levelName.toUpperCase()}  |  GATES ${openGates}/${state.gates.length}  |  CHORD ${chordPips}  |  NOTE: ${noteText}`,
     24,
-    24
+    22
   );
 
-  // Secondary feedback line (shows out-of-range warnings or strike confirmation)
+  // Colored room friction pill
+  ctx.fillStyle = isZero ? "#8cdaf5" : "#e8c47a";
+  ctx.font = "bold 12px ui-monospace, SFMono-Regular, monospace";
+  ctx.fillText(`FRICTION: ${frictionLabel}`, 760, 22);
+
+  // Sound state badge
+  ctx.fillStyle = audio.enabled ? "rgba(216, 200, 168, 0.65)" : "rgba(240, 148, 122, 0.78)";
+  ctx.font = "11px ui-monospace, SFMono-Regular, monospace";
+  ctx.fillText(audio.enabled ? "[M] SFX ON" : "[M] MUTED", 920, 22);
+
+  // Secondary line: live feedback when active, otherwise clear dynamic objective
   if (state.feedback) {
     ctx.fillStyle = state.feedback.kind === "warn" ? "#f0a084" : "#e8d29a";
     ctx.font = "11px ui-monospace, SFMono-Regular, monospace";
-    ctx.fillText(state.feedback.text, 24, 41);
+    ctx.fillText(state.feedback.text, 24, 40);
   } else {
-    ctx.fillStyle = "rgba(182, 168, 142, 0.55)";
+    ctx.fillStyle = "rgba(216, 200, 168, 0.72)";
     ctx.font = "11px ui-monospace, SFMono-Regular, monospace";
-    ctx.fillText("WASD Move  ·  F Toggle Friction  ·  Click or 1-4 / E Strike  ·  R Restart", 24, 41);
+    ctx.fillText(`${objectiveText}   ·   RECENT: ${historyText}   ·   R Restart`, 24, 40);
   }
 
   // Right-side timed pressure gauge (Level 2+)
