@@ -79,6 +79,8 @@ window.addEventListener("keydown", (event) => {
 
   if (key === "r") {
     resetLevel(state.levelIndex);
+  } else if (key === "enter" && state.levelCleared && state.levelIndex < LEVELS.length - 1) {
+    resetLevel(state.levelIndex + 1);
   } else if ((key === "e" || key === " ") && state.phase === "playing") {
     tryKeyboardInteractBell();
   } else if (["1", "2", "3", "4"].includes(key) && state.phase === "playing") {
@@ -212,6 +214,7 @@ function createInitialState(levelIndex = 0) {
     bells: def.bells.map((b) => ({ ...b })),
     gates: def.gates.map((g) => ({
       ...g,
+      progress: 0,
       requiredBellIds: [...g.requiredBellIds],
       chordSequence: [...g.chordSequence],
     })),
@@ -365,24 +368,47 @@ function ringBell(bell) {
     }
   }
 
-function doesHistoryMatchSequence(history, sequence) {
-  if (!sequence || sequence.length === 0 || history.length < sequence.length) {
-    return false;
+function getGateSequenceProgress(history, sequence) {
+  if (!sequence || sequence.length === 0 || history.length === 0) {
+    return 0;
   }
-  // history[0] is the most recent strike; compare in reverse chronological order.
-  for (let i = 0; i < sequence.length; i += 1) {
-    if (history[i].bellId !== sequence[sequence.length - 1 - i]) {
-      return false;
+  const maxCheck = Math.min(history.length, sequence.length);
+  for (let len = maxCheck; len >= 1; len -= 1) {
+    let matched = true;
+    for (let i = 0; i < len; i += 1) {
+      if (history[i].bellId !== sequence[len - 1 - i]) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) {
+      return len;
     }
   }
-  return true;
+  return 0;
 }
 
-  // Open any acoustic gates whose harmonic chord sequence was just played.
+  // Update each acoustic gate's locked / chord-in-progress / unlocked state.
   for (const gate of state.gates) {
-    if (!gate.open && doesHistoryMatchSequence(state.strikeHistory, gate.chordSequence)) {
+    if (gate.open) {
+      gate.progress = gate.chordSequence.length;
+      continue;
+    }
+    gate.progress = getGateSequenceProgress(state.strikeHistory, gate.chordSequence);
+    if (gate.progress >= gate.chordSequence.length) {
       gate.open = true;
       setFeedback(`${gate.id} unlocked (${gate.chordSequence.join(" › ")})`, "ok", 2.2);
+    }
+  }
+
+  // Connect gate completion to level progress.
+  if (state.gates.length > 0 && state.gates.every((g) => g.open)) {
+    state.levelCleared = true;
+    if (state.levelIndex >= LEVELS.length - 1) {
+      state.phase = "won";
+      setFeedback("All acoustic gates unlocked — Basin cleared!", "ok", 4.0);
+    } else {
+      setFeedback("All gates unlocked! Press Enter for next level.", "ok", 4.0);
     }
   }
 
@@ -680,27 +706,34 @@ function drawChimePipes() {
 
 function drawGate(gate) {
   const isNearby = state.nearbyGateId === gate.id;
+  const total = gate.chordSequence.length;
+  const inProgress = !gate.open && gate.progress > 0;
+  const cx = gate.x + gate.w / 2;
 
   if (gate.open) {
-    // Recessed open floor track
-    ctx.fillStyle = "rgba(232, 196, 122, 0.12)";
+    // State 3: Unlocked — recessed open floor track
+    ctx.fillStyle = "rgba(232, 196, 122, 0.14)";
     ctx.fillRect(gate.x, gate.y, gate.w, gate.h);
     ctx.strokeStyle = isNearby
-      ? "rgba(245, 214, 148, 0.8)"
-      : "rgba(232, 196, 122, 0.45)";
+      ? "rgba(245, 214, 148, 0.9)"
+      : "rgba(232, 196, 122, 0.5)";
     ctx.lineWidth = 2;
     ctx.strokeRect(gate.x, gate.y, gate.w, gate.h);
   } else {
-    // Locked iron tuning-fork gate
-    ctx.fillStyle = "#3a2923";
+    // State 1 (Locked) vs State 2 (Chord-in-progress)
+    ctx.fillStyle = inProgress ? "#4a3c24" : "#3a2923";
     ctx.fillRect(gate.x, gate.y, gate.w, gate.h);
 
-    ctx.strokeStyle = isNearby ? "#ffd2a6" : "#c9855c";
-    ctx.lineWidth = isNearby ? 3 : 2;
+    ctx.strokeStyle = inProgress
+      ? "#ffd97d"
+      : isNearby
+        ? "#ffd2a6"
+        : "#c9855c";
+    ctx.lineWidth = inProgress || isNearby ? 3 : 2;
     ctx.strokeRect(gate.x, gate.y, gate.w, gate.h);
 
     // Vertical acoustic bars
-    ctx.strokeStyle = "#e0a57c";
+    ctx.strokeStyle = inProgress ? "#ffe6a6" : "#e0a57c";
     ctx.lineWidth = 2;
     ctx.beginPath();
     for (let x = gate.x + 8; x < gate.x + gate.w - 4; x += 8) {
@@ -709,12 +742,28 @@ function drawGate(gate) {
     }
     ctx.stroke();
 
-    // Compact lock cue when player stands near a closed gate
-    if (isNearby) {
-      ctx.fillStyle = "#f2cfb3";
+    // Small chord-progress pips centered below the gate
+    const dotSpacing = 10;
+    const startX = cx - ((total - 1) * dotSpacing) / 2;
+    for (let i = 0; i < total; i += 1) {
+      ctx.fillStyle = i < gate.progress ? "#ffd97d" : "rgba(200, 175, 140, 0.28)";
+      ctx.beginPath();
+      ctx.arc(startX + i * dotSpacing, gate.y + gate.h + 10, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Compact lock cue when nearby or actively progressing
+    if (isNearby || inProgress) {
+      ctx.fillStyle = inProgress ? "#ffe6a6" : "#f2cfb3";
       ctx.font = "11px ui-monospace, SFMono-Regular, monospace";
       ctx.textAlign = "center";
-      ctx.fillText(`Chord: ${gate.chordSequence.join(" › ")}`, gate.x + gate.w / 2, gate.y - 8);
+      ctx.fillText(
+        inProgress
+          ? `Playing ${gate.progress}/${total}: ${gate.chordSequence.join(" › ")}`
+          : `Locked: ${gate.chordSequence.join(" › ")}`,
+        cx,
+        gate.y - 8
+      );
       ctx.textAlign = "left";
     }
   }
@@ -961,10 +1010,11 @@ function draw() {
     ? state.strikeHistory.map((s) => s.label).join(" › ")
     : "—";
 
+  const openGates = state.gates.filter((g) => g.open).length;
   ctx.fillStyle = "rgba(216, 200, 168, 0.85)";
   ctx.font = "13px ui-monospace, SFMono-Regular, monospace";
   ctx.fillText(
-    `LEVEL ${state.levelId}: ${state.levelName.toUpperCase()}  |  CHORD ${state.chord.index}/${state.chord.sequence.length}  |  NOTE: ${noteText}  |  RECENT: ${historyText}`,
+    `LVL ${state.levelId}  |  GATES ${openGates}/${state.gates.length}  |  CHORD ${state.chord.index}/${state.chord.sequence.length}  |  NOTE: ${noteText}  |  RECENT: ${historyText}`,
     24,
     24
   );
