@@ -6,6 +6,76 @@ const WORLD_HEIGHT = 720;
 const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
 
+// --- Optional Web Audio Cues (toggle with M) ---
+const NOTE_FREQS = {
+  low: 130.81,   // C3
+  mid: 164.81,   // E3
+  high: 196.0,   // G3
+  octave: 261.63, // C4
+};
+
+const audio = {
+  ctx: null,
+  enabled: true,
+  lastTier: "recovery",
+};
+
+function ensureAudioContext() {
+  if (!audio.enabled) return null;
+  if (!audio.ctx && (window.AudioContext || window.webkitAudioContext)) {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    audio.ctx = new AudioCtx();
+  }
+  if (audio.ctx && audio.ctx.state === "suspended") {
+    audio.ctx.resume().catch(() => {});
+  }
+  return audio.ctx;
+}
+
+function playTone(freq, duration = 0.65, type = "triangle", gainPeak = 0.14) {
+  const ctxAudio = ensureAudioContext();
+  if (!ctxAudio) return;
+
+  const now = ctxAudio.currentTime;
+  const osc = ctxAudio.createOscillator();
+  const gain = ctxAudio.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, now);
+
+  gain.gain.setValueAtTime(0.0001, now);
+  gain.gain.exponentialRampToValueAtTime(gainPeak, now + 0.015);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+  osc.connect(gain);
+  gain.connect(ctxAudio.destination);
+  osc.start(now);
+  osc.stop(now + duration + 0.02);
+}
+
+function playBellCue(note, isCorrect) {
+  const base = NOTE_FREQS[note] || 164.81;
+  if (isCorrect) {
+    playTone(base, 0.9, "triangle", 0.14);
+    playTone(base * 2, 0.5, "sine", 0.05);
+  } else {
+    playTone(base * 0.94, 0.32, "sawtooth", 0.07);
+    playTone(base * 1.41, 0.25, "square", 0.03);
+  }
+}
+
+function playGateUnlockCue() {
+  playTone(196.0, 0.7, "triangle", 0.1);
+  playTone(261.63, 0.85, "sine", 0.09);
+}
+
+function playPhaseCue(tier) {
+  if (tier === "warning") {
+    playTone(72, 0.45, "sine", 0.09);
+  } else if (tier === "eruption") {
+    playTone(48, 0.95, "sawtooth", 0.09);
+  }
+}
+
 // Keep the canvas scaled cleanly to the viewport while preserving 16:9.
 function resizeCanvas() {
   const scale = Math.min(window.innerWidth / WORLD_WIDTH, window.innerHeight / WORLD_HEIGHT);
@@ -79,6 +149,9 @@ window.addEventListener("keydown", (event) => {
 
   if (key === "r" || (state.phase === "lost" && (key === "enter" || key === " "))) {
     resetLevel(state.levelIndex);
+  } else if (key === "m") {
+    audio.enabled = !audio.enabled;
+    setFeedback(audio.enabled ? "Sound cues: ON" : "Sound cues: MUTED", "ok", 1.2);
   } else if (key === "f" && state.phase === "playing") {
     toggleCurrentRoomFriction();
   } else if (key === "enter" && state.levelCleared) {
@@ -404,6 +477,7 @@ function ringBell(bell) {
     isCorrect ? `✓ ${bell.id} (${noteLabel})` : `✕ Wrong note: ${bell.id} (${noteLabel})`,
     isCorrect ? "ok" : "warn"
   );
+  playBellCue(bell.note, isCorrect);
 
   // Brief floating note popup above the struck bell.
   state.floatingNotes.push({
@@ -462,6 +536,7 @@ function getGateSequenceProgress(history, sequence) {
     gate.progress = getGateSequenceProgress(state.strikeHistory, gate.chordSequence);
     if (gate.progress >= gate.chordSequence.length) {
       gate.open = true;
+      playGateUnlockCue();
       setFeedback(`${gate.id} unlocked (${gate.chordSequence.join(" › ")})`, "ok", 2.2);
     }
   }
@@ -726,6 +801,7 @@ function update(dt) {
         if (dist < g.coreRadius + p.radius * 0.45) {
           state.phase = "lost";
           state.loseReason = "scalded";
+          playPhaseCue("eruption");
           return;
         }
       }
@@ -733,8 +809,14 @@ function update(dt) {
       if (bridge && pointInRect(p.x, p.y, bridge)) {
         state.phase = "lost";
         state.loseReason = "scalded";
+        playPhaseCue("eruption");
         return;
       }
+    }
+
+    if (pr.tier !== audio.lastTier) {
+      audio.lastTier = pr.tier;
+      playPhaseCue(pr.tier);
     }
   } else {
     pr.tier = "recovery";
@@ -1393,10 +1475,63 @@ function drawWinOverlay() {
   ctx.textAlign = "left";
 }
 
+function drawAmbientSteam() {
+  const tier = state.pressure.cycleEnabled ? state.pressure.tier : "recovery";
+  const count = tier === "eruption" ? 12 : tier === "warning" ? 8 : 5;
+  const speed = tier === "eruption" ? 42 : 18;
+  const alphaBase = tier === "eruption" ? 0.08 : tier === "warning" ? 0.055 : 0.035;
+
+  for (let i = 0; i < count; i += 1) {
+    const x = ((i * 197 + state.elapsed * speed * (i % 2 === 0 ? 1 : -0.7)) % (WORLD_WIDTH + 200)) - 100;
+    const y = HUD_HEIGHT + 60 + ((i * 131 + Math.sin(state.elapsed * 0.6 + i) * 35) % (WORLD_HEIGHT - HUD_HEIGHT - 100));
+    const radius = 64 + (i % 3) * 28;
+    const grad = ctx.createRadialGradient(x, y, 8, x, y, radius);
+    grad.addColorStop(0, `rgba(182, 208, 224, ${alphaBase})`);
+    grad.addColorStop(1, "rgba(182, 208, 224, 0)");
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawVignette() {
+  const tier = state.pressure.cycleEnabled ? state.pressure.tier : "recovery";
+  const pulse = 0.5 + 0.5 * Math.sin(state.elapsed * (tier === "warning" ? 8 : 2.2));
+  const edgeAlpha =
+    tier === "eruption"
+      ? 0.52
+      : tier === "warning"
+        ? 0.42 + pulse * 0.08
+        : 0.36;
+
+  const vignette = ctx.createRadialGradient(
+    WORLD_WIDTH / 2,
+    WORLD_HEIGHT / 2 + 16,
+    260,
+    WORLD_WIDTH / 2,
+    WORLD_HEIGHT / 2 + 16,
+    760
+  );
+  vignette.addColorStop(0, "rgba(0, 0, 0, 0)");
+  vignette.addColorStop(1, `rgba(6, 7, 10, ${edgeAlpha})`);
+  ctx.fillStyle = vignette;
+  ctx.fillRect(0, HUD_HEIGHT - 8, WORLD_WIDTH, WORLD_HEIGHT - (HUD_HEIGHT - 8));
+}
+
 function draw() {
+  const isErupting = state.pressure.cycleEnabled && state.pressure.tier === "eruption";
+  const isWarning = state.pressure.cycleEnabled && state.pressure.tier === "warning";
+  const shakeMag = isErupting ? 2.5 : isWarning ? 0.8 : 0;
+  const shakeX = shakeMag ? (Math.random() - 0.5) * shakeMag * 2 : 0;
+  const shakeY = shakeMag ? (Math.random() - 0.5) * shakeMag * 2 : 0;
+
+  ctx.save();
+  ctx.translate(shakeX, shakeY);
+
   // Void / outer basalt backdrop
   ctx.fillStyle = "#0c0d10";
-  ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+  ctx.fillRect(-6, -6, WORLD_WIDTH + 12, WORLD_HEIGHT + 12);
 
   // Inner geothermal basin pit (below reserved HUD strip)
   ctx.fillStyle = "#15191f";
@@ -1454,6 +1589,12 @@ function draw() {
 
   // Player & lantern
   drawPlayer();
+
+  // Drifting ambient steam & restrained edge vignette (keeps center crisp)
+  drawAmbientSteam();
+  drawVignette();
+
+  ctx.restore();
 
   // Contextual starter instructions (Level 1 only)
   drawLevel1Instruction();
