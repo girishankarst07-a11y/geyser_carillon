@@ -239,6 +239,8 @@ function createInitialState(levelIndex = 0) {
     lastNote: null,
     strikeHistory: [],
     feedback: null, // { text, kind: "ok" | "warn", timer }
+    hasMoved: false,
+    hasToggledFriction: false,
 
     // Active interaction proximity markers
     nearbyBellId: null,
@@ -271,6 +273,7 @@ function toggleCurrentRoomFriction() {
 
   activeRoom.friction = activeRoom.friction === "zero" ? "high" : "zero";
   state.friction.mode = activeRoom.friction;
+  state.hasToggledFriction = true;
 
   const isZero = activeRoom.friction === "zero";
   setFeedback(
@@ -527,6 +530,7 @@ function update(dt) {
   const activeAccel = isZeroFriction ? state.friction.zeroAccel : state.friction.highAccel;
 
   if (ix !== 0 || iy !== 0) {
+    state.hasMoved = true;
     const length = Math.hypot(ix, iy);
     const nx = ix / length;
     const ny = iy / length;
@@ -1035,6 +1039,64 @@ function drawPlayer() {
   ctx.fill();
 }
 
+function getLevel1Instruction() {
+  if (state.levelIndex !== 0) {
+    return null;
+  }
+
+  const r1 = state.bells[0];
+  const gateA = state.gates[0];
+  const inSanctuary = state.player.x > 652;
+
+  if (!state.hasMoved && r1 && !r1.rung) {
+    return "Step 1/5 — Use WASD or Arrow keys to move.";
+  }
+  if (r1 && !r1.rung && !isBellInRange(r1)) {
+    return "Step 2/5 — Approach carillon R1 until its outer ring lights up.";
+  }
+  if (r1 && !r1.rung && isBellInRange(r1)) {
+    return "Step 3/5 — Strike R1 (Click, E, Space, or 1) to play the chord.";
+  }
+  if (gateA && gateA.open && !state.hasToggledFriction && !inSanctuary) {
+    return "Step 4/5 — Press F to toggle room friction, or head to the open gate.";
+  }
+  if (gateA && gateA.open && !inSanctuary) {
+    return "Step 5/5 — Walk east through GATE_A into the Glide Gallery.";
+  }
+  if (inSanctuary) {
+    return "All set! Try F to feel glide vs grip, then press Enter for Level 2.";
+  }
+  return null;
+}
+
+function drawLevel1Instruction() {
+  const text = getLevel1Instruction();
+  if (!text) {
+    return;
+  }
+
+  ctx.font = "bold 13px ui-monospace, SFMono-Regular, monospace";
+  const padX = 18;
+  const textWidth = ctx.measureText(text).width;
+  const boxW = textWidth + padX * 2;
+  const boxH = 34;
+  const boxX = (WORLD_WIDTH - boxW) / 2;
+  const boxY = WORLD_HEIGHT - 64;
+
+  ctx.fillStyle = "rgba(12, 13, 16, 0.88)";
+  ctx.fillRect(boxX, boxY, boxW, boxH);
+  ctx.strokeStyle = "rgba(232, 196, 122, 0.65)";
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(boxX, boxY, boxW, boxH);
+
+  ctx.fillStyle = "#f2dfb3";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, WORLD_WIDTH / 2, boxY + boxH / 2);
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+}
+
 function draw() {
   // Void / outer basalt backdrop
   ctx.fillStyle = "#0c0d10";
@@ -1090,6 +1152,9 @@ function draw() {
 
   // Player & lantern
   drawPlayer();
+
+  // Contextual starter instructions (Level 1 only)
+  drawLevel1Instruction();
 
   // Reserved top HUD bar background (clean separation from the playable basin)
   ctx.fillStyle = "rgba(12, 13, 16, 0.92)";
