@@ -386,37 +386,286 @@ function update(dt) {
 }
 
 // --- Game Draw ---
+const HUD_HEIGHT = 56;
+
+function drawGeyser(g) {
+  const pulse = 0.5 + 0.5 * Math.sin(state.elapsed * 3 + g.offset);
+
+  // Outer steam cover ring (safe zone silhouette)
+  ctx.fillStyle = "rgba(130, 168, 186, 0.08)";
+  ctx.beginPath();
+  ctx.arc(g.x, g.y, g.steamRadius, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.save();
+  ctx.setLineDash([4, 6]);
+  ctx.strokeStyle = "rgba(148, 184, 202, 0.28)";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(g.x, g.y, g.steamRadius, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+
+  // Inner vent pit
+  ctx.fillStyle = "#12151a";
+  ctx.beginPath();
+  ctx.arc(g.x, g.y, g.coreRadius, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Subtle geothermal ember glow inside the grate
+  const heat = ctx.createRadialGradient(g.x, g.y, 2, g.x, g.y, g.coreRadius);
+  heat.addColorStop(0, `rgba(255, 168, 76, ${0.28 + pulse * 0.2})`);
+  heat.addColorStop(1, "rgba(255, 120, 48, 0)");
+  ctx.fillStyle = heat;
+  ctx.beginPath();
+  ctx.arc(g.x, g.y, g.coreRadius, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Iron grate rim + crossbars
+  ctx.strokeStyle = "#5c5347";
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.arc(g.x, g.y, g.coreRadius, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = "#3c3630";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(g.x - g.coreRadius + 4, g.y);
+  ctx.lineTo(g.x + g.coreRadius - 4, g.y);
+  ctx.moveTo(g.x, g.y - g.coreRadius + 4);
+  ctx.lineTo(g.x, g.y + g.coreRadius - 4);
+  ctx.stroke();
+
+  // Small marker label
+  ctx.fillStyle = "rgba(182, 206, 218, 0.72)";
+  ctx.font = "11px ui-monospace, SFMono-Regular, monospace";
+  ctx.textAlign = "center";
+  ctx.fillText(g.id, g.x, g.y + g.coreRadius + 14);
+  ctx.textAlign = "left";
+}
+
+function drawRoomFloor(room) {
+  // Base walkable stone
+  ctx.fillStyle = "#262c35";
+  ctx.fillRect(room.x, room.y, room.w, room.h);
+
+  // Subtle carved tile grid for spatial readability
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.035)";
+  ctx.lineWidth = 1;
+  const tile = 48;
+  ctx.beginPath();
+  for (let x = room.x + tile; x < room.x + room.w; x += tile) {
+    ctx.moveTo(x, room.y);
+    ctx.lineTo(x, room.y + room.h);
+  }
+  for (let y = room.y + tile; y < room.y + room.h; y += tile) {
+    ctx.moveTo(room.x, y);
+    ctx.lineTo(room.x + room.w, y);
+  }
+  ctx.stroke();
+
+  // Crisp stone boundary bevel
+  ctx.strokeStyle = "#5c5242";
+  ctx.lineWidth = 2.5;
+  ctx.strokeRect(room.x, room.y, room.w, room.h);
+
+  // Subtle inner room nameplate
+  ctx.fillStyle = "rgba(216, 200, 168, 0.25)";
+  ctx.font = "11px ui-monospace, SFMono-Regular, monospace";
+  ctx.fillText(room.label.toUpperCase(), room.x + 12, room.y + 20);
+}
+
+function drawChimePipes() {
+  for (const bell of state.bells) {
+    const gate = state.gates.find((g) => g.id === bell.gateId);
+    if (!gate) continue;
+
+    const gx = gate.x + gate.w / 2;
+    const gy = gate.y + gate.h / 2;
+
+    ctx.strokeStyle = bell.rung ? "rgba(235, 194, 112, 0.72)" : "rgba(116, 98, 70, 0.42)";
+    ctx.lineWidth = bell.rung ? 4 : 2.5;
+    ctx.beginPath();
+    ctx.moveTo(bell.x, bell.y);
+    ctx.lineTo(bell.x, gy);
+    ctx.lineTo(gx, gy);
+    ctx.stroke();
+  }
+}
+
+function drawGate(gate) {
+  if (gate.open) {
+    // Recessed open floor track
+    ctx.fillStyle = "rgba(232, 196, 122, 0.12)";
+    ctx.fillRect(gate.x, gate.y, gate.w, gate.h);
+    ctx.strokeStyle = "rgba(232, 196, 122, 0.45)";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(gate.x, gate.y, gate.w, gate.h);
+  } else {
+    // Locked iron tuning-fork gate
+    ctx.fillStyle = "#3a2923";
+    ctx.fillRect(gate.x, gate.y, gate.w, gate.h);
+
+    ctx.strokeStyle = "#c9855c";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(gate.x, gate.y, gate.w, gate.h);
+
+    // Vertical acoustic bars
+    ctx.strokeStyle = "#e0a57c";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let x = gate.x + 8; x < gate.x + gate.w - 4; x += 8) {
+      ctx.moveTo(x, gate.y + 6);
+      ctx.lineTo(x, gate.y + gate.h - 6);
+    }
+    ctx.stroke();
+  }
+}
+
+function drawBell(bell) {
+  const inRange = isBellInRange(bell);
+  const hovered = mouse.hoveredBellId === bell.id;
+  const isNext = !state.chord.complete && state.chord.sequence[state.chord.index] === bell.id;
+  const swingOffset = Math.sin(state.elapsed * 22) * bell.swing * 5;
+  const pulse = 0.5 + 0.5 * Math.sin(state.elapsed * 5);
+
+  // Pulsing marker ring on the next required bell
+  if (isNext && !bell.rung) {
+    ctx.strokeStyle = `rgba(245, 208, 126, ${0.25 + pulse * 0.45})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(bell.x, bell.y, bell.radius + 8 + pulse * 8, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Highlight ring when player is within interaction range
+  if (inRange) {
+    ctx.strokeStyle = hovered
+      ? "rgba(255, 224, 148, 0.95)"
+      : "rgba(235, 198, 128, 0.55)";
+    ctx.lineWidth = hovered ? 3 : 2;
+    ctx.beginPath();
+    ctx.arc(bell.x, bell.y, bell.radius + 10, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Brass pipe frame behind the bell
+  ctx.fillStyle = "#4b4135";
+  ctx.fillRect(bell.x - 14, bell.y - bell.radius - 10, 28, 8);
+
+  // Bell dome
+  ctx.fillStyle = bell.rung ? "#e8c47a" : isNext ? "#c7a056" : "#6c6252";
+  ctx.beginPath();
+  ctx.arc(bell.x + swingOffset, bell.y, bell.radius, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = "#181a1f";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Dangling pull-cord marker
+  ctx.strokeStyle = "#e8d2a2";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(bell.x + swingOffset, bell.y + bell.radius - 2);
+  ctx.lineTo(bell.x + swingOffset * 1.4, bell.y + bell.radius + 10);
+  ctx.stroke();
+
+  // Bell label
+  ctx.fillStyle = "#0c0d10";
+  ctx.font = "bold 12px ui-monospace, SFMono-Regular, monospace";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(bell.id, bell.x + swingOffset, bell.y);
+
+  // Compact prompt when hovered and in range
+  if (hovered && inRange) {
+    ctx.fillStyle = "#f2dfb3";
+    ctx.font = "12px ui-monospace, SFMono-Regular, monospace";
+    ctx.fillText("Click / E", bell.x, bell.y - bell.radius - 20);
+  }
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+}
+
+function drawPlayer() {
+  const p = state.player;
+
+  // Player lantern glow (dim warm circle)
+  const glow = ctx.createRadialGradient(p.x, p.y, 8, p.x, p.y, 138);
+  glow.addColorStop(0, "rgba(235, 198, 128, 0.3)");
+  glow.addColorStop(1, "rgba(235, 198, 128, 0)");
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, 138, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Interaction range ring around the player
+  ctx.save();
+  ctx.setLineDash([6, 6]);
+  ctx.strokeStyle = "rgba(232, 210, 162, 0.36)";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, p.interactRange, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+
+  // Soft shadow underneath player
+  ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
+  ctx.beginPath();
+  ctx.ellipse(p.x, p.y + 8, p.radius, p.radius * 0.65, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Cloak / shoulders
+  ctx.fillStyle = "#3f5361";
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "#d8c8a8";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Hood / head
+  ctx.fillStyle = "#e8d2a2";
+  ctx.beginPath();
+  ctx.arc(p.x, p.y - 2, p.radius * 0.52, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Held lantern dot pointing in facing direction
+  const lx = p.x + p.facing.x * (p.radius + 4);
+  const ly = p.y + p.facing.y * (p.radius + 4);
+  ctx.fillStyle = "#ffd98a";
+  ctx.beginPath();
+  ctx.arc(lx, ly, 4, 0, Math.PI * 2);
+  ctx.fill();
+}
+
 function draw() {
-  // Void / outer stone backdrop
+  // Void / outer basalt backdrop
   ctx.fillStyle = "#0c0d10";
   ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
 
-  // Inner basin floor placeholder
-  ctx.fillStyle = "#181c22";
-  ctx.fillRect(24, 24, WORLD_WIDTH - 48, WORLD_HEIGHT - 48);
+  // Inner geothermal basin pit (below reserved HUD strip)
+  ctx.fillStyle = "#15191f";
+  ctx.fillRect(24, HUD_HEIGHT, WORLD_WIDTH - 48, WORLD_HEIGHT - HUD_HEIGHT - 20);
 
-  // Walkable rooms
+  // Walkable rooms & carved tile seams
   for (const room of state.rooms) {
-    ctx.fillStyle = "#262b33";
-    ctx.fillRect(room.x, room.y, room.w, room.h);
-    ctx.strokeStyle = "#4d4537";
-    ctx.lineWidth = 2;
-    ctx.strokeRect(room.x, room.y, room.w, room.h);
+    drawRoomFloor(room);
+  }
+
+  // Diegetic brass pipes linking bells to gates
+  drawChimePipes();
+
+  // Geysers (outer steam ring + inner iron grate)
+  for (const geyser of state.geysers) {
+    drawGeyser(geyser);
   }
 
   // Acoustic gates
   for (const gate of state.gates) {
-    if (gate.open) {
-      ctx.strokeStyle = "rgba(180, 150, 96, 0.35)";
-      ctx.lineWidth = 2;
-      ctx.strokeRect(gate.x, gate.y, gate.w, gate.h);
-    } else {
-      ctx.fillStyle = "#4a332a";
-      ctx.fillRect(gate.x, gate.y, gate.w, gate.h);
-      ctx.strokeStyle = "#b87a56";
-      ctx.lineWidth = 2;
-      ctx.strokeRect(gate.x, gate.y, gate.w, gate.h);
-    }
+    drawGate(gate);
   }
 
   // Expanding sound ripples
@@ -430,95 +679,29 @@ function draw() {
 
   // Carillon bells
   for (const bell of state.bells) {
-    const inRange = isBellInRange(bell);
-    const hovered = mouse.hoveredBellId === bell.id;
-    const isNext = !state.chord.complete && state.chord.sequence[state.chord.index] === bell.id;
-    const swingOffset = Math.sin(state.elapsed * 22) * bell.swing * 5;
-
-    // Highlight ring when player is within interaction range
-    if (inRange) {
-      ctx.strokeStyle = hovered
-        ? "rgba(255, 224, 148, 0.95)"
-        : "rgba(235, 198, 128, 0.55)";
-      ctx.lineWidth = hovered ? 3 : 2;
-      ctx.beginPath();
-      ctx.arc(bell.x, bell.y, bell.radius + 10, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-
-    // Bell body
-    ctx.fillStyle = bell.rung ? "#e8c47a" : isNext ? "#b89658" : "#6c6252";
-    ctx.beginPath();
-    ctx.arc(bell.x + swingOffset, bell.y, bell.radius, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.strokeStyle = "#1b1e24";
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    // Bell label
-    ctx.fillStyle = "#0c0d10";
-    ctx.font = "bold 12px ui-monospace, SFMono-Regular, monospace";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(bell.id, bell.x + swingOffset, bell.y);
-
-    // Compact prompt when hovered and in range
-    if (hovered && inRange) {
-      ctx.fillStyle = "#f2dfb3";
-      ctx.font = "12px ui-monospace, SFMono-Regular, monospace";
-      ctx.fillText("Click / E", bell.x, bell.y - bell.radius - 18);
-    }
+    drawBell(bell);
   }
-  ctx.textAlign = "left";
-  ctx.textBaseline = "alphabetic";
 
-  const p = state.player;
+  // Player & lantern
+  drawPlayer();
 
-  // Player lantern glow (dim warm circle)
-  const glow = ctx.createRadialGradient(p.x, p.y, 8, p.x, p.y, 130);
-  glow.addColorStop(0, "rgba(235, 198, 128, 0.28)");
-  glow.addColorStop(1, "rgba(235, 198, 128, 0)");
-  ctx.fillStyle = glow;
+  // Reserved top HUD bar background (clean separation from the playable basin)
+  ctx.fillStyle = "rgba(12, 13, 16, 0.92)";
+  ctx.fillRect(0, 0, WORLD_WIDTH, HUD_HEIGHT - 8);
+  ctx.strokeStyle = "#3a352d";
+  ctx.lineWidth = 1;
   ctx.beginPath();
-  ctx.arc(p.x, p.y, 130, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Interaction range ring around the player
-  ctx.save();
-  ctx.setLineDash([6, 6]);
-  ctx.strokeStyle = "rgba(232, 210, 162, 0.32)";
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.arc(p.x, p.y, p.interactRange, 0, Math.PI * 2);
+  ctx.moveTo(0, HUD_HEIGHT - 8);
+  ctx.lineTo(WORLD_WIDTH, HUD_HEIGHT - 8);
   ctx.stroke();
-  ctx.restore();
 
-  // Player body
-  ctx.fillStyle = "#e8d2a2";
-  ctx.beginPath();
-  ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Facing indicator dot
-  ctx.fillStyle = "#1b1e24";
-  ctx.beginPath();
-  ctx.arc(
-    p.x + p.facing.x * (p.radius - 5),
-    p.y + p.facing.y * (p.radius - 5),
-    3.5,
-    0,
-    Math.PI * 2
-  );
-  ctx.fill();
-
-  // Minimal corner status text
-  ctx.fillStyle = "rgba(216, 200, 168, 0.78)";
+  // Minimal placeholder HUD text inside the reserved bar
+  ctx.fillStyle = "rgba(216, 200, 168, 0.85)";
   ctx.font = "14px ui-monospace, SFMono-Regular, monospace";
   ctx.fillText(
-    `WASD/Arrows: Move   Click or E/Space: Ring nearby bell   R: Restart   Chord: ${state.chord.index}/${state.chord.sequence.length}`,
-    40,
-    38
+    `LEVEL ${state.levelId}: ${state.levelName.toUpperCase()}   |   CHORD ${state.chord.index}/${state.chord.sequence.length}   |   WASD Move · Click/E Ring · R Restart`,
+    28,
+    30
   );
 }
 
