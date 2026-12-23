@@ -63,6 +63,13 @@ canvas.addEventListener("mousedown", (event) => {
   tryMouseInteractBell();
 });
 
+const NOTE_LABELS = {
+  low: "C3",
+  mid: "E3",
+  high: "G3",
+  octave: "C4",
+};
+
 window.addEventListener("keydown", (event) => {
   const key = event.key.toLowerCase();
   if (["arrowup", "arrowdown", "arrowleft", "arrowright", " "].includes(key)) {
@@ -74,6 +81,17 @@ window.addEventListener("keydown", (event) => {
     resetLevel(state.levelIndex);
   } else if ((key === "e" || key === " ") && state.phase === "playing") {
     tryKeyboardInteractBell();
+  } else if (["1", "2", "3", "4"].includes(key) && state.phase === "playing") {
+    const idx = Number(key) - 1;
+    const bell = state.bells[idx];
+    if (bell) {
+      state.selectedBellId = bell.id;
+      if (isBellInRange(bell)) {
+        ringBell(bell);
+      } else {
+        setFeedback(`${bell.id} (${NOTE_LABELS[bell.note] || bell.note}) out of range`, "warn");
+      }
+    }
   }
 });
 
@@ -213,6 +231,12 @@ function createInitialState(levelIndex = 0) {
       tier: "calm", // "calm" | "rising" | "critical"
     },
 
+    // Carillon strike tracking
+    selectedBellId: null,
+    lastNote: null,
+    strikeHistory: [],
+    feedback: null, // { text, kind: "ok" | "warn", timer }
+
     // Active interaction proximity markers
     nearbyBellId: null,
     nearbyGateId: null,
@@ -290,9 +314,38 @@ function resolveSolidCollisions(p) {
   }
 }
 
+function setFeedback(text, kind = "ok", duration = 1.6) {
+  state.feedback = { text, kind, timer: duration };
+}
+
 function ringBell(bell) {
+  if (!isBellInRange(bell)) {
+    setFeedback(`${bell.id} out of range`, "warn");
+    return;
+  }
+
+  state.selectedBellId = bell.id;
   bell.rung = true;
   bell.swing = 1.0;
+
+  const noteLabel = NOTE_LABELS[bell.note] || bell.note;
+  const expectedId = state.chord.sequence[state.chord.index];
+  const isCorrect = !state.chord.complete && bell.id === expectedId;
+
+  // Record note played & recent strike history (keep last 5 strikes).
+  state.lastNote = { bellId: bell.id, note: bell.note, label: noteLabel, correct: isCorrect };
+  state.strikeHistory.unshift({
+    bellId: bell.id,
+    note: bell.note,
+    label: noteLabel,
+    correct: isCorrect,
+    time: state.elapsed,
+  });
+  if (state.strikeHistory.length > 5) {
+    state.strikeHistory.pop();
+  }
+
+  setFeedback(`Played ${bell.id} (${noteLabel})`, isCorrect ? "ok" : "warn");
 
   // Emit expanding sound ripple from the bell.
   state.ripples.push({
@@ -304,8 +357,7 @@ function ringBell(bell) {
   });
 
   // Advance chord sequence if this is the expected next bell.
-  const expectedId = state.chord.sequence[state.chord.index];
-  if (!state.chord.complete && bell.id === expectedId) {
+  if (isCorrect) {
     state.chord.index += 1;
     if (state.chord.index >= state.chord.sequence.length) {
       state.chord.complete = true;
@@ -328,12 +380,28 @@ function tryMouseInteractBell() {
     return;
   }
   const bell = state.bells.find((b) => b.id === mouse.hoveredBellId);
-  if (bell && isBellInRange(bell)) {
+  if (!bell) {
+    return;
+  }
+  state.selectedBellId = bell.id;
+  if (isBellInRange(bell)) {
     ringBell(bell);
+  } else {
+    setFeedback(`${bell.id} (${NOTE_LABELS[bell.note] || bell.note}) out of range`, "warn");
   }
 }
 
 function tryKeyboardInteractBell() {
+  // Prefer the currently selected bell if it is in range.
+  if (state.selectedBellId) {
+    const selected = state.bells.find((b) => b.id === state.selectedBellId);
+    if (selected && isBellInRange(selected)) {
+      ringBell(selected);
+      return;
+    }
+  }
+
+  // Otherwise strike the nearest bell within interaction range.
   let nearest = null;
   let nearestDist = Infinity;
 
@@ -347,6 +415,8 @@ function tryKeyboardInteractBell() {
 
   if (nearest) {
     ringBell(nearest);
+  } else {
+    setFeedback("No bell in range", "warn");
   }
 }
 
@@ -460,6 +530,14 @@ function update(dt) {
   for (const bell of state.bells) {
     if (bell.swing > 0) {
       bell.swing = Math.max(0, bell.swing - dt * 2.2);
+    }
+  }
+
+  // Decay feedback banner timer.
+  if (state.feedback) {
+    state.feedback.timer -= dt;
+    if (state.feedback.timer <= 0) {
+      state.feedback = null;
     }
   }
 
@@ -861,13 +939,31 @@ function draw() {
   ctx.stroke();
 
   // Minimal placeholder HUD text inside the reserved bar
+  const noteText = state.lastNote
+    ? `${state.lastNote.bellId} (${state.lastNote.label})`
+    : "—";
+  const historyText = state.strikeHistory.length
+    ? state.strikeHistory.map((s) => s.label).join(" › ")
+    : "—";
+
   ctx.fillStyle = "rgba(216, 200, 168, 0.85)";
-  ctx.font = "14px ui-monospace, SFMono-Regular, monospace";
+  ctx.font = "13px ui-monospace, SFMono-Regular, monospace";
   ctx.fillText(
-    `LEVEL ${state.levelId}: ${state.levelName.toUpperCase()}   |   CHORD ${state.chord.index}/${state.chord.sequence.length}   |   WASD Move · Click/E Ring · R Restart`,
-    28,
-    30
+    `LEVEL ${state.levelId}: ${state.levelName.toUpperCase()}  |  CHORD ${state.chord.index}/${state.chord.sequence.length}  |  NOTE: ${noteText}  |  RECENT: ${historyText}`,
+    24,
+    24
   );
+
+  // Secondary feedback line (shows out-of-range warnings or strike confirmation)
+  if (state.feedback) {
+    ctx.fillStyle = state.feedback.kind === "warn" ? "#f0a084" : "#e8d29a";
+    ctx.font = "11px ui-monospace, SFMono-Regular, monospace";
+    ctx.fillText(state.feedback.text, 24, 41);
+  } else {
+    ctx.fillStyle = "rgba(182, 168, 142, 0.55)";
+    ctx.font = "11px ui-monospace, SFMono-Regular, monospace";
+    ctx.fillText("WASD Move  ·  Click or 1-4 Select/Strike  ·  E/Space Strike  ·  R Restart", 24, 41);
+  }
 }
 
 // --- Main Animation Loop ---
